@@ -2,7 +2,8 @@ const LOCATIONS = ['Depo', 'Gudang', 'Cath 1', 'Cath 2', 'Cath 4'];
 const DEFAULT_VENDORS = ['Multidaya', 'Revass', 'Nugra Karsera', 'Wego', 'Worchart', 'Tawada', 'Global Ritme Santosa'];
 const REASONS = ['Pemakaian tindakan', 'Barang rusak', 'Barang kedaluwarsa', 'Retur vendor', 'Koreksi stok', 'Lainnya'];
 const DEFAULT_SETTINGS = { theme: 'system', textSize: 'normal', density: 'comfortable', motion: 'full' };
-const PIN_STORAGE_KEY = 'inventra-login-pin';
+// Gunakan PIN yang sama di semua komputer; ganti nilai ini sesuai kebutuhan.
+const APP_PIN = '1234';
 function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('inventra-settings') || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }
@@ -41,7 +42,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const fmt = value => new Intl.NumberFormat('id-ID').format(Number(value) || 0);
 const dateID = value => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value + (String(value).length === 10 ? 'T00:00:00' : ''))) : '—';
 const dateTime = value => value ? new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(value)) : '—';
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => (globalThis.crypto?.randomUUID?.() || `ims-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
 const activeProducts = () => state.products.filter(p => !p.archived);
 const totalOf = product => LOCATIONS.reduce((sum, loc) => sum + (Number(product.stock?.[loc]) || 0), 0);
@@ -151,8 +152,8 @@ function settingsPage() {
         <label class="settings-row"><span><b>Kerapatan tampilan</b><small>Pilih jarak yang nyaman atau tampilkan lebih banyak dalam ruang yang sama.</small></span><select class="field-control settings-select" data-setting="density">${option('comfortable', 'Nyaman', s.density)}${option('compact', 'Rapat', s.density)}</select></label>
         <label class="settings-row"><span><b>Animasi</b><small>Kurangi gerakan antarmuka jika Anda menginginkannya.</small></span><select class="field-control settings-select" data-setting="motion">${option('full', 'Aktif', s.motion)}${option('reduced', 'Kurangi animasi', s.motion)}</select></label>
       </div>
-      <div class="settings-row"><span><b>PIN login</b><small>Ubah PIN 4 digit untuk membuka aplikasi di browser ini.</small></span><button class="btn btn-secondary" data-action="change-pin">Ubah PIN</button></div>
-      <div class="settings-footer"><span>Preferensi dan PIN hanya tersimpan di browser ini. PIN tidak membatasi akses langsung ke Firestore.</span><button class="btn btn-secondary" data-action="reset-settings">Pulihkan pengaturan awal</button></div>
+              <div class="settings-row"><span><b>PIN login</b><small>PIN ditentukan di kode aplikasi dan dapat digunakan bersama di beberapa komputer.</small></span></div>
+      <div class="settings-footer"><span>Preferensi tersimpan di browser ini. PIN dalam kode hanya mengunci tampilan dan tidak membatasi akses langsung ke Firestore.</span><button class="btn btn-secondary" data-action="reset-settings">Pulihkan pengaturan awal</button></div>
     </section>`;
 }
 function launcherPage() {
@@ -161,14 +162,10 @@ function launcherPage() {
   return `${heading('AKSES CEPAT', 'App Launcher', 'Simpan shortcut aplikasi dan website yang sering Anda gunakan.', `<button class="btn btn-primary" data-action="add-app">＋ Tambah aplikasi</button>`)}<div class="toolbar-card"><input class="field-control search-control" id="appSearch" value="${esc(state.appQuery)}" placeholder="⌕  Cari aplikasi..."/><select class="field-control" id="appCategory"><option value="">Semua kategori</option>${categories.map(c => `<option ${state.appCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><span class="result-count">${apps.length} aplikasi</span></div><div class="launcher-grid">${apps.length ? apps.map(a => `<article class="launcher-card"><div class="launcher-actions"><button class="icon-mini favorite" title="Favorit" data-action="favorite-app" data-id="${a.id}">${a.favorite ? '★' : '☆'}</button><button class="icon-mini" title="Edit" data-action="edit-app" data-id="${a.id}">✎</button><button class="icon-mini" title="Hapus" data-action="delete-app" data-id="${a.id}">×</button></div><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit" title="Buka ${esc(a.name)}"><div class="app-icon" style="${a.color ? `background:${esc(a.color)}22;color:${esc(a.color)}` : ''}">${esc(a.icon || a.name.slice(0, 1).toUpperCase())}</div><h3>${esc(a.name)}</h3><p>${esc(a.description || 'Buka aplikasi')}</p></a><div class="launcher-meta"><span>${esc(a.category || 'Lainnya')}</span><span>↗</span></div></article>`).join('') : empty('⠿', 'Belum ada shortcut', 'Tambahkan website atau aplikasi favorit Anda.', `<button class="btn btn-primary btn-small" data-action="add-app">＋ Tambah aplikasi</button>`)}</div>`;
 }
 function transactionLabel(type) { return ({ INITIAL_STOCK: 'Stok awal', STOCK_IN: 'Barang masuk', STOCK_OUT: 'Barang keluar', TRANSFER: 'Pemindahan stok', STOCK_ADJUSTMENT: 'Koreksi stok' })[type] || type; }
-function savedPin() {
-  try { return localStorage.getItem(PIN_STORAGE_KEY) || ''; } catch { return ''; }
-}
 function renderPinGate(message = '') {
   const gate = $('#pinGate');
-  const isSetup = !savedPin();
   gate.hidden = false;
-  gate.innerHTML = `<section class="pin-card" role="dialog" aria-modal="true" aria-labelledby="pinTitle"><div class="brand-mark pin-brand">i</div><p class="eyebrow">INVENTRA · INVENTORY SYSTEM</p><h1 id="pinTitle">${isSetup ? 'Buat PIN login' : 'Selamat datang kembali'}</h1><p class="pin-description">${isSetup ? 'Buat PIN 4 digit untuk mengunci tampilan aplikasi di browser ini.' : 'Masukkan PIN 4 digit untuk melanjutkan.'}</p><form id="pinForm"><label class="pin-label" for="pinInput">${isSetup ? 'PIN baru' : 'PIN login'}</label><input id="pinInput" class="pin-input" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="${isSetup ? 'new-password' : 'current-password'}" placeholder="••••" required>${isSetup ? '<label class="pin-label" for="pinConfirm">Ulangi PIN</label><input id="pinConfirm" class="pin-input" name="pinConfirm" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="••••" required>' : ''}<p class="pin-error" role="alert">${esc(message)}</p><button class="btn btn-primary pin-submit" type="submit">${isSetup ? 'Simpan PIN' : 'Masuk'}</button></form><small class="pin-note">PIN hanya mengunci tampilan pada browser ini, bukan akses ke Firestore.</small></section>`;
+  gate.innerHTML = `<section class="pin-card" role="dialog" aria-modal="true" aria-labelledby="pinTitle"><div class="brand-mark pin-brand">i</div><p class="eyebrow">INVENTRA · INVENTORY SYSTEM</p><h1 id="pinTitle">Selamat datang kembali</h1><p class="pin-description">Masukkan PIN 4 digit untuk melanjutkan.</p><form id="pinForm"><label class="pin-label" for="pinInput">PIN login</label><input id="pinInput" class="pin-input" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" placeholder="••••" required><p class="pin-error" role="alert">${esc(message)}</p><button class="btn btn-primary pin-submit" type="submit">Masuk</button></form><small class="pin-note">PIN ditetapkan di kode aplikasi dan sama untuk semua komputer. PIN hanya mengunci tampilan, bukan akses ke Firestore.</small></section>`;
   $('#pinInput')?.focus();
 }
 function initializePinGate() {
@@ -177,27 +174,10 @@ function initializePinGate() {
     if (e.target.id !== 'pinForm') return;
     e.preventDefault();
     const pin = $('#pinInput').value;
-    if (!/^\d{4}$/.test(pin)) { renderPinGate('PIN harus terdiri dari 4 angka.'); return; }
-    if (!savedPin()) {
-      if ($('#pinConfirm').value !== pin) { renderPinGate('PIN dan konfirmasi tidak cocok.'); return; }
-      try { localStorage.setItem(PIN_STORAGE_KEY, pin); } catch { renderPinGate('Tidak dapat menyimpan PIN di browser ini.'); return; }
-    } else if (pin !== savedPin()) {
-      renderPinGate('PIN tidak sesuai. Coba lagi.'); return;
-    }
+    if (pin !== APP_PIN) { renderPinGate('PIN tidak sesuai. Coba lagi.'); return; }
     $('#pinGate').hidden = true;
-    toast(savedPin() === pin ? 'Aplikasi berhasil dibuka.' : 'PIN berhasil dibuat.');
+    toast('Aplikasi berhasil dibuka.');
   });
-}
-function openChangePinForm() {
-  const body = `<div class="form-grid">${field('PIN saat ini', 'currentPin', '', 'password', true, 'inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="current-password"')}${field('PIN baru', 'newPin', '', 'password', true, 'inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="new-password"')}${field('Ulangi PIN baru', 'confirmPin', '', 'password', true, 'inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="new-password"')}</div>`;
-  openModal('Ubah PIN login', 'PIN harus terdiri dari 4 angka.', body, data => {
-    const current = String(data.get('currentPin') || ''), next = String(data.get('newPin') || ''), confirmPin = String(data.get('confirmPin') || '');
-    if (current !== savedPin()) throw Error('PIN saat ini tidak sesuai.');
-    if (!/^\d{4}$/.test(next)) throw Error('PIN baru harus terdiri dari 4 angka.');
-    if (next !== confirmPin) throw Error('PIN baru dan konfirmasi tidak cocok.');
-    try { localStorage.setItem(PIN_STORAGE_KEY, next); } catch { throw Error('Tidak dapat menyimpan PIN di browser ini.'); }
-    $('#modalRoot').innerHTML = ''; toast('PIN berhasil diubah.');
-  }, 'Simpan PIN');
 }
 function render() {
   const pages = { dashboard: ['Dashboard', dashboardPage], inventory: ['Inventori', inventoryPage], table: ['Tabel Stok', tablePage], search: ['Pencarian', searchPage], launcher: ['App Launcher', launcherPage], settings: ['Pengaturan', settingsPage] };
@@ -398,6 +378,11 @@ function openTransaction(product, kind) {
       const previous = Number(product.stock[location]) || 0; product.stock[location] = previous + quantity;
       addTransaction(product, { type: 'STOCK_IN', quantity, to: location, locationText: location, previous, next: previous + quantity, date, reason: '', notes: data.get('notes') || '' });
     }
+    if (totalOf(product) === 0) {
+      state.filters.status = '';
+      state.filters.location = '';
+      state.filters.page = 1;
+    }
     $('#modalRoot').innerHTML = ''; render(); saveFirebaseState(); toast(`${title} berhasil dicatat.`);
   }, isTransfer ? 'Pindahkan stok' : isOut ? 'Catat pengeluaran' : 'Catat stok masuk');
 }
@@ -449,7 +434,6 @@ document.addEventListener('click', e => {
   switch (action.dataset.action) {
     case 'add-product': openProductForm(); break;
     case 'reset-settings': state.settings = { ...DEFAULT_SETTINGS }; saveSettings(); render(); toast('Pengaturan dikembalikan ke awal.'); break;
-    case 'change-pin': openChangePinForm(); break;
     case 'edit': if (p) openProductForm(p); break;
     case 'archive': if (p) archiveProduct(p); break;
     case 'stock-in': if (p) openTransaction(p, 'stock-in'); break;
