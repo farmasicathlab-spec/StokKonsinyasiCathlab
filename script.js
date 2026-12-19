@@ -35,6 +35,7 @@ const FIREBASE_CONFIG = {
 };
 let firestore, firestoreStateRef, firebaseAuth, firebaseReady = false, saveTimer, saveQueue = Promise.resolve();
 let saveErrorShown = false, currentUserProfile = null, authCheckVersion = 0, workspaceInitialized = false, workspaceOwnerUid = null, workspaceOwnerRole = null, transferRequestsUnsubscribe = null;
+const workspaceRealtimeUnsubscribers = [];
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = value => new Intl.NumberFormat('id-ID').format(Number(value) || 0);
@@ -278,6 +279,41 @@ async function rejectTransferRequest(requestId) {
       toast(`Request tidak dapat dimuat oleh Admin (${code}). Periksa Firestore Rules.`, true);
     });
  }
+function stopWorkspaceRealtime() {
+  while (workspaceRealtimeUnsubscribers.length) workspaceRealtimeUnsubscribers.pop()?.();
+}
+function listenForReadOnlyWorkspace(profile) {
+  stopWorkspaceRealtime();
+  if (!['nurse', 'vendor'].includes(profile?.role)) return;
+  const role = profile.role, uid = profile.uid, vendorId = profile.vendorId;
+  let errorShown = false;
+  const watch = (query, onData, label) => {
+    workspaceRealtimeUnsubscribers.push(query.onSnapshot(snapshot => {
+      if (currentUserProfile?.uid !== uid || currentUserProfile?.role !== role) return;
+      onData(snapshot);
+      render();
+    }, error => {
+      console.error(`Gagal memperbarui ${label} secara realtime:`, error);
+      setFirebaseStatus('Pembaruan realtime gagal', `Tidak dapat memantau ${label} di Firestore. Periksa Rules dan koneksi.`, true);
+      if (!errorShown) { toast(`Data ${label} tidak dapat diperbarui otomatis (${error?.code || 'unknown'}).`, true); errorShown = true; }
+    }));
+  };
+  const inventoryQuery = role === 'vendor'
+    ? firestore.collection('inventory').where('vendorId', '==', vendorId)
+    : firestore.collection('inventory');
+  watch(inventoryQuery, snapshot => {
+    state.products = groupInventoryDocuments(snapshot.docs);
+    if (role === 'vendor') {
+      const ownVendorName = profile.vendorName || state.products.find(p => p.vendor)?.vendor || vendorId;
+      state.vendors = [ownVendorName];
+    }
+  }, 'inventori');
+  if (role === 'vendor') {
+    watch(firestore.collection('transactions').where('vendorId', '==', vendorId), snapshot => {
+      state.transactions = snapshot.docs.map(normalizeLegacyTransaction);
+    }, 'transaksi');
+  }
+}
 function transactionLabel(type) { return ({ INITIAL_STOCK: 'Stok awal', STOCK_IN: 'Barang masuk', STOCK_OUT: 'Barang keluar', TRANSFER: 'Pemindahan stok', STOCK_ADJUSTMENT: 'Koreksi stok' })[type] || type; }
 function authErrorMessage(error) {
   const code = error?.code || '';
@@ -308,7 +344,8 @@ function renderAuthGate(message = '', checking = false) {
 }
 async function handleAuthUser(user) {
   const checkId = ++authCheckVersion;
-       if (!user) {
+               if (!user) {
+     stopWorkspaceRealtime();
      transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
      currentUserProfile = null;
      renderTransferNotifications();
@@ -332,9 +369,10 @@ async function handleAuthUser(user) {
 
     $('#profileName').textContent = name; $('#profileEmail').textContent = user.email || '';
     $('#profileInitial').textContent = name.slice(0, 1).toUpperCase(); $('#topAvatar').textContent = name.slice(0, 1).toUpperCase();
-    if (workspaceOwnerUid !== user.uid || workspaceOwnerRole !== role) {
-      clearTimeout(saveTimer); firebaseReady = false; workspaceInitialized = false;
-                    transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
+         if (workspaceOwnerUid !== user.uid || workspaceOwnerRole !== role) {
+       clearTimeout(saveTimer); firebaseReady = false; workspaceInitialized = false;
+       stopWorkspaceRealtime();
+                     transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
        state.products = []; state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = []; state.transferRequests = [];
         state.vendorDirectory = [];
         state.vendors = role === 'admin' ? [...DEFAULT_VENDORS] : role === 'nurse' ? [...DEFAULT_VENDORS] : [name];
@@ -526,7 +564,8 @@ async function initializeFirebase(profile = currentUserProfile) {
        state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
        state.vendors = [...DEFAULT_VENDORS]; state.filters.vendor = ''; state.filters.query = ''; state.filters.page = 1;
        firebaseReady = true;
-       setFirebaseStatus('Firebase terhubung', 'Perawat dapat melihat stok dan mengajukan pemindahan kepada Admin.');
+       listenForReadOnlyWorkspace(profile);
+       setFirebaseStatus('Firebase terhubung', 'Stok diperbarui otomatis dari Firestore. Perawat dapat mengajukan pemindahan kepada Admin.');
        render();
        return true;
      }
@@ -545,7 +584,8 @@ async function initializeFirebase(profile = currentUserProfile) {
       state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
       state.filters.vendor = ''; state.filters.query = ''; state.historyQuery = '';
       firebaseReady = true;
-      setFirebaseStatus('Firebase terhubung', `Data baca-saja dimuat untuk vendor ${ownVendorName}.`);
+      listenForReadOnlyWorkspace(profile);
+      setFirebaseStatus('Firebase terhubung', `Data vendor ${ownVendorName} diperbarui otomatis dari Firestore.`);
       render();
       return true;
     }
