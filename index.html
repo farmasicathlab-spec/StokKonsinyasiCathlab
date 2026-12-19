@@ -11,30 +11,36 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" id="appShell" hidden>
     <aside class="sidebar" id="sidebar">
       <a class="brand" href="#dashboard" aria-label="IMS Dashboard"><span class="brand-mark">i</span><span class="brand-copy"><b>inventra</b><small>INVENTORY SYSTEM</small></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav class="nav-list" aria-label="Navigasi utama">
         <button class="nav-item active" data-page="dashboard"><span class="nav-icon">◫</span><span>Dashboard</span></button>
         <button class="nav-item" data-page="inventory"><span class="nav-icon">▤</span><span>Inventori</span><span class="nav-count" id="navCount">0</span></button>
-        <button class="nav-item" data-page="search"><span class="nav-icon">⌕</span><span>Pencarian</span></button>
         <button class="nav-item" data-page="table"><span class="nav-icon">▦</span><span>Tabel Stok</span></button>
+        <button class="nav-item" data-page="usage-reports"><span class="nav-icon">↘</span><span>Laporan Pemakaian BMHP</span></button>
+        <button class="nav-item" data-page="approvals"><span class="nav-icon">✓</span><span>Persetujuan BMHP Pasien</span></button>
+        <button class="nav-item" data-page="quotas"><span class="nav-icon">⌖</span><span>Kuota Coiling &amp; EVAR</span></button>
+        <button class="nav-item" data-page="history"><span class="nav-icon">↺</span><span>Riwayat Transaksi</span></button>
+        <button class="nav-item" data-page="packages"><span class="nav-icon">▧</span><span>Pengaturan Paket Alat</span></button>
         <button class="nav-item" data-page="launcher"><span class="nav-icon">⠿</span><span>App Launcher</span></button>
         <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span><span>Pengaturan</span></button>
       </nav>
-      <div class="sidebar-bottom"><div class="help-card"><span class="help-icon">✳</span><b>Butuh bantuan?</b><p>Kelola stok dengan lebih teratur bersama Inventra.</p><button class="help-link" id="aboutButton">Tentang aplikasi <span>→</span></button></div><div class="profile"><span class="avatar">A</span><span><b>Administrator</b><small>Workspace</small></span><span class="profile-dots">···</span></div></div>
+      <div class="sidebar-bottom"><div class="help-card"><span class="help-icon">✳</span><b>Butuh bantuan?</b><p>Kelola stok dengan lebih teratur bersama Inventra.</p><button class="help-link" id="aboutButton">Tentang aplikasi <span>→</span></button></div><div class="profile"><span class="avatar" id="profileInitial">A</span><span><b id="profileName">Administrator</b><small id="profileEmail">Workspace</small></span></div></div>
     </aside>
     <main class="main-area">
-      <header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="Buka menu">☰</button><div class="breadcrumb"><span>Workspace</span><span class="crumb-sep">/</span><b id="pageCrumb">Dashboard</b></div><div class="top-actions"><label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari barang, kode, vendor..." autocomplete="off"/><kbd>⌘ K</kbd></label><button class="icon-button" id="refreshButton" title="Segarkan tampilan">↻</button><button class="icon-button" id="lockButton" title="Kunci aplikasi" aria-label="Kunci aplikasi">♙</button><span class="top-avatar">A</span></div></header>
+      <header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="Buka menu">☰</button><div class="breadcrumb"><span>Workspace</span><span class="crumb-sep">/</span><b id="pageCrumb">Dashboard</b></div><div class="top-actions"><label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari barang, kode, vendor..." autocomplete="off"/><kbd>⌘ K</kbd></label><button class="icon-button" id="refreshButton" title="Segarkan tampilan">↻</button><button class="icon-button" id="logoutButton" title="Keluar" aria-label="Keluar">↪</button><span class="top-avatar" id="topAvatar">A</span></div></header>
       <div class="connection-banner"><span class="status-dot"></span><span><b id="connectionTitle">Menghubungkan ke Firebase</b> · <span id="connectionMessage">Memuat data inventori...</span></span><button id="bannerDismiss" aria-label="Tutup pemberitahuan">×</button></div>
       <section class="content" id="content"></section>
     </main>
   </div>
-  <div id="pinGate" class="pin-gate" hidden></div>
+  <div id="authGate" class="auth-gate" hidden></div>
   <div id="modalRoot"></div><div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="script.js"></script>
+  <script src="modules.js"></script>
 </body>
 </html>
