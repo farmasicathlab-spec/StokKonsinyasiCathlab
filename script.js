@@ -6,7 +6,7 @@ function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('inventra-settings') || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }
 }
-const state = { page: 'dashboard', products: [], transactions: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
+const state = { page: 'dashboard', products: [], transactions: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], transferRequests: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
 function applySettings() {
   const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const theme = state.settings.theme === 'system' ? (prefersDark ? 'dark' : 'light') : state.settings.theme;
@@ -34,7 +34,7 @@ const FIREBASE_CONFIG = {
   measurementId: 'G-R0Y01HHDJY'
 };
 let firestore, firestoreStateRef, firebaseAuth, firebaseReady = false, saveTimer, saveQueue = Promise.resolve();
-let saveErrorShown = false, currentUserProfile = null, authCheckVersion = 0, workspaceInitialized = false, workspaceOwnerUid = null, workspaceOwnerRole = null;
+let saveErrorShown = false, currentUserProfile = null, authCheckVersion = 0, workspaceInitialized = false, workspaceOwnerUid = null, workspaceOwnerRole = null, transferRequestsUnsubscribe = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = value => new Intl.NumberFormat('id-ID').format(Number(value) || 0);
@@ -105,10 +105,14 @@ function tablePage() {
   const list = visibleProducts(); const pages = Math.max(1, Math.ceil(list.length / state.filters.perPage)); state.filters.page = Math.min(state.filters.page, pages);
   const start = (state.filters.page - 1) * state.filters.perPage; const rows = list.slice(start, start + state.filters.perPage);
   const th = (label, key) => `<th ${key ? `data-sort="${key}"` : ''}>${label}${key === state.filters.sort ? (state.filters.direction === 1 ? ' ↑' : ' ↓') : ''}</th>`;
-  const isVendor = currentUserProfile?.role === 'vendor';
-  const content = rows.map((p, i) => `<tr><td>${start + i + 1}</td><td><span class="table-name">${esc(p.name)}</span><br><span class="table-code">${esc(p.code)}</span></td><td>${esc(p.code)}</td><td>${esc(p.vendor || '—')}</td>${LOCATIONS.map(l => `<td>${fmt(p.stock?.[l])}</td>`).join('')}<td><b>${fmt(totalOf(p))}</b></td><td>${fmt(p.minimum)}</td><td>${badge(p)}</td>${isVendor ? '' : `<td><div class="table-actions"><button class="btn btn-secondary btn-small" title="Tambah stok" data-action="stock-in" data-id="${p.id}">＋</button><button class="btn btn-secondary btn-small" title="Kurangi stok" data-action="stock-out" data-id="${p.id}">−</button><button class="btn btn-secondary btn-small" title="Pindahkan stok" data-action="transfer" data-id="${p.id}">⇄</button></div></td>`}</tr>`).join('');
-  const table = rows.length ? `<div class="table-wrap"><table class="stock-table"><thead><tr>${th('No.')} ${th('Nama Barang','name')} ${th('Kode','code')} ${th('Vendor')} ${LOCATIONS.map(l => th(l)).join('')} ${th('Total','total')} ${th('Min.')} ${th('Status')} ${isVendor ? '' : th('Action')}</tr></thead><tbody>${content}</tbody></table></div>` : empty('▦', isVendor ? 'Belum ada data vendor' : 'Belum ada data stok', isVendor ? 'Belum ada dokumen inventori yang dipetakan ke vendorId akun ini. Hubungi Admin untuk verifikasi pemetaan.' : 'Barang yang ditambahkan akan muncul di tabel ini.');
-  return `${heading(isVendor ? 'STOK VENDOR' : 'RINGKASAN PER LOKASI', 'Tabel Stok', isVendor ? 'Lihat stok vendor Anda tanpa mengubah inventori.' : 'Lihat distribusi stok dan lakukan transaksi langsung.', `<button class="btn btn-secondary" data-action="export-stock">↓ Export CSV</button>`)}${filterToolbar()}<div class="table-card">${table}<div class="table-footer"><span>Menampilkan ${list.length ? start + 1 : 0}–${Math.min(start + state.filters.perPage, list.length)} dari ${list.length} barang</span><div class="pagination"><label>Baris <select class="select-compact" id="perPage"><option ${state.filters.perPage === 10 ? 'selected' : ''}>10</option><option ${state.filters.perPage === 25 ? 'selected' : ''}>25</option><option ${state.filters.perPage === 50 ? 'selected' : ''}>50</option></select></label><button class="page-btn" data-page-step="-1" ${state.filters.page <= 1 ? 'disabled' : ''}>‹</button><span>${state.filters.page} / ${pages}</span><button class="page-btn" data-page-step="1" ${state.filters.page >= pages ? 'disabled' : ''}>›</button></div></div></div>`;
+    const role = currentUserProfile?.role;
+   const isVendor = role === 'vendor', isNurse = role === 'nurse';
+   const content = rows.map((p, i) => `<tr><td>${start + i + 1}</td><td><span class="table-name">${esc(p.name)}</span><br><span class="table-code">${esc(p.code)}</span></td><td>${esc(p.code)}</td><td>${esc(p.vendor || '—')}</td>${LOCATIONS.map(l => `<td>${fmt(p.stock?.[l])}</td>`).join('')}<td><b>${fmt(totalOf(p))}</b></td><td>${fmt(p.minimum)}</td><td>${badge(p)}</td>${isVendor ? '' : `<td><div class="table-actions">${isNurse ? `<button class="btn btn-secondary btn-small" title="Ajukan pemindahan" data-action="request-transfer" data-id="${esc(p.id)}">Ajukan pindah</button>` : `<button class="btn btn-secondary btn-small" title="Tambah stok" data-action="stock-in" data-id="${esc(p.id)}">＋</button><button class="btn btn-secondary btn-small" title="Kurangi stok" data-action="stock-out" data-id="${esc(p.id)}">−</button><button class="btn btn-secondary btn-small" title="Pindahkan stok" data-action="transfer" data-id="${esc(p.id)}">⇄</button>`}</div></td>`}</tr>`).join('');
+   const table = rows.length ? `<div class="table-wrap"><table class="stock-table"><thead><tr>${th('No.')} ${th('Nama Barang','name')} ${th('Kode','code')} ${th('Vendor')} ${LOCATIONS.map(l => th(l)).join('')} ${th('Total','total')} ${th('Min.')} ${th('Status')} ${isVendor ? '' : th('Action')}</tr></thead><tbody>${content}</tbody></table></div>` : empty('▦', isVendor ? 'Belum ada data vendor' : 'Belum ada data stok', isVendor ? 'Belum ada dokumen inventori yang dipetakan ke vendorId akun ini. Hubungi Admin untuk verifikasi pemetaan.' : 'Barang yang ditambahkan akan muncul di tabel ini.');
+   const exportButton = isNurse ? '' : `<button class="btn btn-secondary" data-action="export-stock">↓ Export CSV</button>`;
+   const description = isNurse ? 'Lihat stok dan ajukan pemindahan barang kepada Admin.' : isVendor ? 'Lihat stok vendor Anda tanpa mengubah inventori.' : 'Lihat distribusi stok dan lakukan transaksi langsung.';
+   return `${heading(isVendor ? 'STOK VENDOR' : isNurse ? 'AKSES PERAWAT' : 'RINGKASAN PER LOKASI', 'Tabel Stok', description, exportButton)}${filterToolbar()}<div class="table-card">${table}<div class="table-footer"><span>Menampilkan ${list.length ? start + 1 : 0}–${Math.min(start + state.filters.perPage, list.length)} dari ${list.length} barang</span><div class="pagination"><label>Baris <select class="select-compact" id="perPage"><option ${state.filters.perPage === 10 ? 'selected' : ''}>10</option><option ${state.filters.perPage === 25 ? 'selected' : ''}>25</option><option ${state.filters.perPage === 50 ? 'selected' : ''}>50</option></select></label><button class="page-btn" data-page-step="-1" ${state.filters.page <= 1 ? 'disabled' : ''}>‹</button><span>${state.filters.page} / ${pages}</span><button class="page-btn" data-page-step="1" ${state.filters.page >= pages ? 'disabled' : ''}>›</button></div></div></div>`;
+
 }
 function searchPage() {
   const q = state.search.trim().toLowerCase();
@@ -164,6 +168,115 @@ function launcherPage() {
   const categories = [...new Set(state.apps.map(a => a.category).filter(Boolean))];
   return `${heading('AKSES CEPAT', 'App Launcher', 'Simpan shortcut aplikasi dan website yang sering Anda gunakan.', `<button class="btn btn-primary" data-action="add-app">＋ Tambah aplikasi</button>`)}<div class="toolbar-card"><input class="field-control search-control" id="appSearch" value="${esc(state.appQuery)}" placeholder="⌕  Cari aplikasi..."/><select class="field-control" id="appCategory"><option value="">Semua kategori</option>${categories.map(c => `<option ${state.appCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><span class="result-count">${apps.length} aplikasi</span></div><div class="launcher-grid">${apps.length ? apps.map(a => `<article class="launcher-card"><div class="launcher-actions"><button class="icon-mini favorite" title="Favorit" data-action="favorite-app" data-id="${a.id}">${a.favorite ? '★' : '☆'}</button><button class="icon-mini" title="Edit" data-action="edit-app" data-id="${a.id}">✎</button><button class="icon-mini" title="Hapus" data-action="delete-app" data-id="${a.id}">×</button></div><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit" title="Buka ${esc(a.name)}"><div class="app-icon" style="${a.color ? `background:${esc(a.color)}22;color:${esc(a.color)}` : ''}">${esc(a.icon || a.name.slice(0, 1).toUpperCase())}</div><h3>${esc(a.name)}</h3><p>${esc(a.description || 'Buka aplikasi')}</p></a><div class="launcher-meta"><span>${esc(a.category || 'Lainnya')}</span><span>↗</span></div></article>`).join('') : empty('⠿', 'Belum ada shortcut', 'Tambahkan website atau aplikasi favorit Anda.', `<button class="btn btn-primary btn-small" data-action="add-app">＋ Tambah aplikasi</button>`)}</div>`;
 }
+function renderTransferNotifications() {
+  const stack = $('#transferNotificationStack');
+  if (!stack) return;
+  if (currentUserProfile?.role !== 'admin') { stack.innerHTML = ''; return; }
+  const pending = [...state.transferRequests]
+    .filter(request => request.status === 'pending')
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  stack.innerHTML = pending.map(request => `<article class="transfer-notification"><div class="transfer-notification-heading"><span class="transfer-notification-icon">⇄</span><div><b>Permintaan pemindahan</b><small>${esc(request.nurseName || 'Perawat')} · ${dateTime(request.createdAt)}</small></div></div><p><strong>${esc(request.productName || 'Barang')} · ${esc(request.code || '')}</strong><br>${esc(request.from)} → ${esc(request.to)} · ${fmt(request.quantity)} unit</p>${request.notes ? `<small class="transfer-notification-note">Catatan: ${esc(request.notes)}</small>` : ''}<div class="transfer-notification-actions"><button class="btn btn-primary btn-small" data-action="complete-transfer-request" data-id="${esc(request.id)}">Sudah</button><button class="btn btn-danger btn-small" data-action="reject-transfer-request" data-id="${esc(request.id)}">Tidak</button></div></article>`).join('');
+}
+function transferRequestsPage() {
+  const requests = [...state.transferRequests].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const pending = requests.filter(r => r.status === 'pending');
+  const history = requests.filter(r => r.status !== 'pending');
+  const card = r => `<article class="transfer-request-card"><div class="transfer-request-head"><div><b>${esc(r.productName)} · ${esc(r.code)}</b><small>Perawat ${esc(r.nurseName || r.nurseUid || '—')} · diajukan ${dateTime(r.createdAt)}</small></div><span class="transfer-status ${r.status === 'completed' ? 'completed' : r.status === 'rejected' ? 'rejected' : ''}">${r.status === 'completed' ? 'Selesai' : r.status === 'rejected' ? 'Ditolak' : 'Menunggu'}</span></div><div class="transfer-request-meta"><span>Asal: <b>${esc(r.from)}</b></span><span>Tujuan: <b>${esc(r.to)}</b></span><span>Jumlah: <b>${fmt(r.quantity)} unit</b></span>${r.actedAt ? `<span>Ditindaklanjuti: ${dateTime(r.actedAt)}</span>` : ''}</div>${r.notes ? `<p class="transfer-request-notes">Catatan: ${esc(r.notes)}</p>` : ''}${r.adminNote ? `<p class="transfer-request-notes">Catatan Admin: ${esc(r.adminNote)}</p>` : ''}${r.status === 'pending' ? `<div class="transfer-request-actions"><button class="btn btn-primary btn-small" data-action="complete-transfer-request" data-id="${esc(r.id)}">Proses pemindahan</button><button class="btn btn-danger btn-small" data-action="reject-transfer-request" data-id="${esc(r.id)}">Tolak</button></div>` : ''}</article>`;
+  return `${heading('PEMBERITAHUAN PERAWAT', 'Permintaan Pemindahan', 'Permintaan tetap tersimpan sampai Admin menindaklanjuti.', '')}<section class="panel"><div class="panel-heading"><div><h2>Menunggu tindakan (${pending.length})</h2><p>Stok belum berubah sebelum Admin memproses permintaan.</p></div></div>${pending.length ? `<div class="transfer-request-list">${pending.map(card).join('')}</div>` : empty('✓', 'Tidak ada permintaan tertunda', 'Permintaan baru dari perawat akan muncul di sini.')}</section>${history.length ? `<section class="panel" style="margin-top:16px"><div class="panel-heading"><div><h2>Riwayat permintaan</h2><p>Catatan permintaan yang telah ditindaklanjuti tetap tersimpan.</p></div></div><div class="transfer-request-list">${history.map(card).join('')}</div></section>` : ''}`;
+}
+async function createTransferRequest(product) {
+  if (currentUserProfile?.role !== 'nurse' || !firebaseReady) throw Error('Hanya perawat yang dapat mengajukan pemindahan saat Firestore terhubung.');
+  const locations = LOCATIONS.map(l => `<option value="${esc(l)}">${esc(l)} · tersedia ${fmt(product.stock?.[l])}</option>`).join('');
+  const body = `<div class="form-grid"><div class="form-field full"><label>Barang</label><input class="form-input" value="${esc(product.name)} · ${esc(product.code)}" disabled></div>${selectField('Lokasi asal', 'from', `<option value="">Pilih lokasi</option>${locations}`, '', true)}${selectField('Lokasi tujuan', 'to', `<option value="">Pilih lokasi</option>${LOCATIONS.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}`, '', true)}${field('Jumlah yang akan dipindahkan', 'quantity', '', 'number', true, 'min="1" step="1"')}<div class="form-field full"><label>Catatan (opsional)</label><textarea class="form-input textarea" name="notes" placeholder="Contoh: diperlukan untuk ruang tindakan"></textarea></div></div>`;
+  openModal('Ajukan pemindahan barang', 'Admin akan memeriksa permintaan dan memperbarui stok/lokasi setelah diproses.', body, async data => {
+    const from = String(data.get('from') || ''), to = String(data.get('to') || ''), quantity = Number(data.get('quantity'));
+    if (!LOCATIONS.includes(from) || !LOCATIONS.includes(to) || from === to) throw Error('Pilih lokasi asal dan tujuan yang berbeda.');
+    if (!Number.isInteger(quantity) || quantity <= 0) throw Error('Jumlah harus bilangan bulat lebih dari nol.');
+    if (quantity > (Number(product.stock?.[from]) || 0)) throw Error(`Stok ${from} hanya ${fmt(product.stock?.[from])} unit.`);
+    const request = { nurseUid: currentUserProfile.uid, nurseName: currentUserProfile.nurseName, productId: String(product.id), productName: String(product.name), code: String(product.code), from, to, quantity, notes: String(data.get('notes') || '').trim(), status: 'pending', createdAt: new Date().toISOString() };
+    await firestore.collection('transferRequests').add(request);
+    $('#modalRoot').innerHTML = ''; toast('Permintaan tersimpan dan menunggu tindakan Admin.');
+  }, 'Kirim permintaan');
+}
+async function completeTransferRequest(requestId) {
+  if (currentUserProfile?.role !== 'admin') throw Error('Hanya Admin yang dapat memproses permintaan.');
+  const requestRef = firestore.collection('transferRequests').doc(requestId), requestSnapshotRef = firestoreStateRef;
+  await firestore.runTransaction(async transaction => {
+    const requestSnap = await transaction.get(requestRef);
+    const workspaceSnap = await transaction.get(requestSnapshotRef);
+    if (!requestSnap.exists || !workspaceSnap.exists) throw Error('Permintaan atau data inventori tidak ditemukan.');
+    const request = requestSnap.data();
+    if (request.status !== 'pending') throw Error('Permintaan ini sudah ditindaklanjuti.');
+    if (!LOCATIONS.includes(request.from) || !LOCATIONS.includes(request.to) || request.from === request.to || !Number.isInteger(request.quantity) || request.quantity <= 0) throw Error('Data permintaan tidak valid.');
+    const data = workspaceSnap.data();
+    const products = Array.isArray(data.products) ? data.products.map(p => ({ ...p, stock: { ...(p.stock || {}) }, firebaseLocations: { ...(p.firebaseLocations || {}) }, firebaseLocationDates: { ...(p.firebaseLocationDates || {}) } })) : [];
+    const product = products.find(p => p.id === request.productId || p.code === request.code);
+    if (!product) throw Error('Barang tidak ditemukan. Permintaan tidak mengubah stok.');
+    const available = Number(product.stock[request.from]) || 0;
+    if (available < request.quantity) throw Error(`Stok ${request.from} tidak cukup (tersedia ${fmt(available)}).`);
+    const sourceId = product.firebaseLocations[request.from];
+    if (!sourceId) throw Error(`Dokumen stok lokasi ${request.from} tidak ditemukan; periksa data inventori terlebih dahulu.`);
+    const destinationId = product.firebaseLocations[request.to] || firestore.collection('inventory').doc().id;
+    product.firebaseLocations[request.to] = destinationId;
+    const sourceRef = firestore.collection('inventory').doc(sourceId), destinationRef = firestore.collection('inventory').doc(destinationId);
+    const sourceSnap = await transaction.get(sourceRef);
+    const destinationSnap = sourceRef.path === destinationRef.path ? sourceSnap : await transaction.get(destinationRef);
+    if (!sourceSnap.exists) throw Error('Dokumen stok asal tidak ditemukan.');
+    const destinationStock = Number(product.stock[request.to]) || 0;
+    product.stock[request.from] = available - request.quantity;
+    product.stock[request.to] = destinationStock + request.quantity;
+    const now = new Date().toISOString();
+    const txRef = firestore.collection('transactions').doc();
+    const tx = { id: txRef.id, type: 'TRANSFER', productId: product.id, productName: product.name, code: product.code, vendorId: product.vendorId || '', from: request.from, to: request.to, quantity: request.quantity, previous: available, next: available - request.quantity, date: today(), createdAt: now, reason: '', notes: request.notes || `Permintaan perawat ${request.nurseName || ''}`.trim(), locationText: `${request.from} → ${request.to}`, transferRequestId: requestId };
+    const inventoryData = location => ({ code: product.code, name: product.name, location, type: 'inventory', vendor: product.vendor || '', ...(product.vendorId ? { vendorId: product.vendorId } : {}), date: now });
+    transaction.set(sourceRef, { ...inventoryData(request.from), stock: product.stock[request.from] }, { merge: true });
+    transaction.set(destinationRef, { ...inventoryData(request.to), stock: product.stock[request.to] }, { merge: true });
+    const transactions = [...(Array.isArray(data.transactions) ? data.transactions : []), tx];
+    transaction.set(txRef, tx);
+    transaction.set(requestSnapshotRef, { ...data, products, transactions, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    transaction.update(requestRef, { status: 'completed', actedAt: now, actedBy: currentUserProfile.uid });
+  });
+  const localRequest = state.transferRequests.find(r => r.id === requestId);
+  if (localRequest) { localRequest.status = 'completed'; localRequest.actedAt = new Date().toISOString(); localRequest.actedBy = currentUserProfile.uid; }
+  renderTransferNotifications();
+  await reloadAdminWorkspace();
+  render(); toast('Pemindahan diproses, stok diperbarui, dan permintaan tetap tercatat.');
+}
+async function reloadAdminWorkspace() {
+  const [inventorySnapshot, transactionsSnapshot] = await Promise.all([firestore.collection('inventory').get(), firestore.collection('transactions').get()]);
+  state.products = groupInventoryDocuments(inventorySnapshot.docs);
+  state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
+}
+async function rejectTransferRequest(requestId) {
+  if (currentUserProfile?.role !== 'admin') throw Error('Hanya Admin yang dapat menindaklanjuti permintaan.');
+  const note = prompt('Catatan penolakan (opsional):') || '';
+  await firestore.collection('transferRequests').doc(requestId).update({ status: 'rejected', adminNote: note.trim(), actedAt: new Date().toISOString(), actedBy: currentUserProfile.uid });
+  const item = state.transferRequests.find(r => r.id === requestId);
+  if (item) { item.status = 'rejected'; item.adminNote = note.trim(); item.actedAt = new Date().toISOString(); item.actedBy = currentUserProfile.uid; }
+  renderTransferNotifications();
+  render(); toast('Permintaan ditolak dan tetap tersimpan dalam riwayat.');
+}
+ function listenForTransferRequests() {
+   transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
+   if (currentUserProfile?.role !== 'admin' || !firebaseReady) return;
+   let firstSnapshot = true;
+   transferRequestsUnsubscribe = firestore.collection('transferRequests').onSnapshot(snapshot => {
+     state.transferRequests = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+     const pendingRequests = state.transferRequests.filter(r => r.status === 'pending');
+     const badgeEl = $('#transferRequestCount');
+     if (badgeEl) { badgeEl.textContent = pendingRequests.length; badgeEl.hidden = pendingRequests.length === 0; }
+
+           firstSnapshot = false;
+      renderTransferNotifications();
+      if (state.page === 'transfer-requests') render();
+
+       }, error => {
+      console.error('Gagal memuat permintaan pemindahan:', error);
+      const code = error?.code || 'unknown';
+      setFirebaseStatus('Notifikasi Firestore gagal dimuat', `Kode ${code}. Periksa izin baca koleksi transferRequests dan Rules yang aktif.`, true);
+      toast(`Request tidak dapat dimuat oleh Admin (${code}). Periksa Firestore Rules.`, true);
+    });
+ }
 function transactionLabel(type) { return ({ INITIAL_STOCK: 'Stok awal', STOCK_IN: 'Barang masuk', STOCK_OUT: 'Barang keluar', TRANSFER: 'Pemindahan stok', STOCK_ADJUSTMENT: 'Koreksi stok' })[type] || type; }
 function authErrorMessage(error) {
   const code = error?.code || '';
@@ -194,11 +307,14 @@ function renderAuthGate(message = '', checking = false) {
 }
 async function handleAuthUser(user) {
   const checkId = ++authCheckVersion;
-  if (!user) {
-    currentUserProfile = null;
-    renderAuthGate();
-    return;
-  }
+       if (!user) {
+     transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
+     currentUserProfile = null;
+     renderTransferNotifications();
+     renderAuthGate();
+     return;
+   }
+
   renderAuthGate('', true);
   try {
     const profileDoc = await firestore.collection('users').doc(user.uid).get();
@@ -208,18 +324,21 @@ async function handleAuthUser(user) {
     if (profile.isActive !== true) { renderAuthGate('Akun ini belum aktif. Hubungi administrator.'); return; }
     const role = String(profile.role || '').toLowerCase();
     if (role === 'admin' && profile.vendorId != null) { renderAuthGate('Profil Admin tidak valid. Hubungi administrator untuk memperbaiki identitas akun.'); return; }
-    if (role !== 'admin' && role !== 'vendor') { renderAuthGate('Role akun tidak dikenali. Hubungi administrator.'); return; }
-    if (role === 'vendor' && (typeof profile.vendorId !== 'string' || !profile.vendorId.trim())) { renderAuthGate('Profil Vendor belum memiliki vendorId yang valid. Hubungi administrator.'); return; }
-    currentUserProfile = { uid: user.uid, email: user.email || '', role, vendorId: role === 'vendor' ? profile.vendorId.trim() : null, vendorName: typeof profile.vendorName === 'string' ? profile.vendorName : '' };
-    const name = role === 'admin' ? 'Administrator' : (currentUserProfile.vendorName || currentUserProfile.vendorId);
+        if (!['admin', 'vendor', 'nurse'].includes(role)) { renderAuthGate('Role akun tidak dikenali. Hubungi administrator.'); return; }
+     if (role === 'vendor' && (typeof profile.vendorId !== 'string' || !profile.vendorId.trim())) { renderAuthGate('Profil Vendor belum memiliki vendorId yang valid. Hubungi administrator.'); return; }
+     currentUserProfile = { uid: user.uid, email: user.email || '', role, vendorId: role === 'vendor' ? profile.vendorId.trim() : null, vendorName: typeof profile.vendorName === 'string' ? profile.vendorName : '', nurseName: String(profile.name || profile.displayName || user.email?.split('@')[0] || 'Perawat').trim() };
+     const name = role === 'admin' ? 'Administrator' : role === 'nurse' ? currentUserProfile.nurseName : (currentUserProfile.vendorName || currentUserProfile.vendorId);
+
     $('#profileName').textContent = name; $('#profileEmail').textContent = user.email || '';
     $('#profileInitial').textContent = name.slice(0, 1).toUpperCase(); $('#topAvatar').textContent = name.slice(0, 1).toUpperCase();
     if (workspaceOwnerUid !== user.uid || workspaceOwnerRole !== role) {
       clearTimeout(saveTimer); firebaseReady = false; workspaceInitialized = false;
-             state.products = []; state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
-       state.vendorDirectory = [];
-       state.vendors = role === 'admin' ? [...DEFAULT_VENDORS] : [name];
-      state.page = role === 'admin' ? 'dashboard' : 'inventory';
+                    transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
+       state.products = []; state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = []; state.transferRequests = [];
+        state.vendorDirectory = [];
+        state.vendors = role === 'admin' ? [...DEFAULT_VENDORS] : role === 'nurse' ? [...DEFAULT_VENDORS] : [name];
+       state.page = role === 'admin' ? 'dashboard' : role === 'nurse' ? 'table' : 'inventory';
+
     }
     if (!workspaceInitialized) {
       const loaded = await initializeFirebase(currentUserProfile);
@@ -257,19 +376,33 @@ function logoutCurrentUser() {
   if (firebaseAuth) firebaseAuth.signOut().catch(error => { console.error('Gagal logout:', error); toast('Tidak dapat keluar dari akun.', true); });
 }
 function canAccessPage(page) {
-  return currentUserProfile?.role !== 'vendor' || ['inventory', 'table', 'history'].includes(page);
-}
-function applyRoleNavigation() {
-  const vendor = currentUserProfile?.role === 'vendor';
-  document.querySelectorAll('.nav-item').forEach(button => { button.hidden = vendor && !canAccessPage(button.dataset.page); });
-}
-function render() {
-  if (!canAccessPage(state.page)) state.page = currentUserProfile?.role === 'vendor' ? 'inventory' : 'dashboard';
-  applyRoleNavigation();
-  const pages = { dashboard: ['Dashboard', dashboardPage], inventory: ['Inventori', inventoryPage], table: ['Tabel Stok', tablePage], search: ['Pencarian', searchPage], launcher: ['App Launcher', launcherPage], settings: ['Pengaturan', settingsPage] };
-  const [title, fn] = pages[state.page] || pages.dashboard; $('#pageCrumb').textContent = title; $('#content').innerHTML = fn(); $('#navCount').textContent = activeProducts().length;
-  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === state.page));
-}
+   const role = currentUserProfile?.role;
+   if (role === 'nurse') return page === 'table';
+   if (role === 'vendor') return ['inventory', 'table', 'history'].includes(page);
+   return true;
+ }
+ function applyRoleNavigation() {
+   const role = currentUserProfile?.role;
+   document.querySelectorAll('.nav-item').forEach(button => {
+     const page = button.dataset.page;
+     button.hidden = role === 'nurse' ? page !== 'table' : role === 'vendor' ? !canAccessPage(page) : page === 'transfer-requests';
+   });
+   const search = $('.global-search');
+   if (search) search.hidden = role === 'nurse';
+   const requestCount = $('#transferRequestCount');
+   if (requestCount) requestCount.hidden = role !== 'admin' || !state.transferRequests.some(r => r.status === 'pending');
+ }
+
+ function render() {
+   if (!canAccessPage(state.page)) state.page = currentUserProfile?.role === 'nurse' ? 'table' : currentUserProfile?.role === 'vendor' ? 'inventory' : 'dashboard';
+   applyRoleNavigation();
+   const pages = { dashboard: ['Dashboard', dashboardPage], inventory: ['Inventori', inventoryPage], table: ['Tabel Stok', tablePage], 'transfer-requests': ['Permintaan Pemindahan', transferRequestsPage], search: ['Pencarian', searchPage], launcher: ['App Launcher', launcherPage], settings: ['Pengaturan', settingsPage] };
+   const [title, fn] = pages[state.page] || pages.dashboard; $('#pageCrumb').textContent = title; $('#content').innerHTML = fn(); $('#navCount').textContent = activeProducts().length;
+
+     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === state.page));
+   renderTransferNotifications();
+ }
+
 function setFirebaseStatus(title, message, error = false) {
   const titleEl = $('#connectionTitle'), messageEl = $('#connectionMessage');
   if (titleEl) titleEl.textContent = title;
@@ -386,7 +519,18 @@ async function initializeFirebase(profile = currentUserProfile) {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     firestore = firebase.firestore();
     firestoreStateRef = firestore.collection('ims_workspace').doc('inventoryState');
-    if (profile?.role === 'vendor') {
+         if (profile?.role === 'nurse') {
+       const inventorySnapshot = await firestore.collection('inventory').get();
+       state.products = groupInventoryDocuments(inventorySnapshot.docs);
+       state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
+       state.vendors = [...DEFAULT_VENDORS]; state.filters.vendor = ''; state.filters.query = ''; state.filters.page = 1;
+       firebaseReady = true;
+       setFirebaseStatus('Firebase terhubung', 'Perawat dapat melihat stok dan mengajukan pemindahan kepada Admin.');
+       render();
+       return true;
+     }
+     if (profile?.role === 'vendor') {
+
       const vendorId = profile.vendorId;
       if (typeof vendorId !== 'string' || !vendorId) throw Error('Profil Vendor tidak memiliki vendorId.');
       const [inventorySnapshot, transactionsSnapshot] = await Promise.all([
@@ -425,11 +569,13 @@ async function initializeFirebase(profile = currentUserProfile) {
       state.vendors = [...DEFAULT_VENDORS];
     }
     if (!inventorySnapshot.empty) state.products = groupInventoryDocuments(inventorySnapshot.docs);
-    if (!transactionsSnapshot.empty) state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
-    if (!stateDoc.exists) await firestoreStateRef.set({ products: state.products, transactions: state.transactions, apps: state.apps, vendors: state.vendors, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
-    firebaseReady = true;
-    setFirebaseStatus('Firebase terhubung', 'Data dibaca dari koleksi inventory dan transactions.');
-    render();
+         if (!transactionsSnapshot.empty) state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
+     if (!stateDoc.exists) await firestoreStateRef.set({ products: state.products, transactions: state.transactions, apps: state.apps, vendors: state.vendors, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+     firebaseReady = true;
+     setFirebaseStatus('Firebase terhubung', 'Data dibaca dari koleksi inventory dan transactions.');
+     listenForTransferRequests();
+     render();
+
     return true;
   } catch (error) {
     console.error('Gagal menghubungkan Firestore:', error);
@@ -570,17 +716,24 @@ document.addEventListener('click', e => {
   const step = e.target.closest('[data-page-step]'); if (step) { state.filters.page += Number(step.dataset.pageStep); render(); return; }
   const sort = e.target.closest('[data-sort]'); if (sort) { const key = sort.dataset.sort; if (state.filters.sort === key) state.filters.direction *= -1; else { state.filters.sort = key; state.filters.direction = 1; } render(); return; }
   const action = e.target.closest('[data-action]'); if (!action) return;
-  if (currentUserProfile?.role !== 'admin' && !['export-stock'].includes(action.dataset.action)) return;
-  const p = state.products.find(x => x.id === action.dataset.id);
-  switch (action.dataset.action) {
+     const actionName = action.dataset.action;
+   const permitted = currentUserProfile?.role === 'admin' || (currentUserProfile?.role === 'nurse' && ['request-transfer'].includes(actionName)) || ['export-stock'].includes(actionName);
+   if (!permitted) return;
+   if (actionName === 'complete-transfer-request') { completeTransferRequest(action.dataset.id).catch(error => toast(error.message || 'Pemindahan gagal diproses.', true)); return; }
+   if (actionName === 'reject-transfer-request') { rejectTransferRequest(action.dataset.id).catch(error => toast(error.message || 'Permintaan gagal ditindaklanjuti.', true)); return; }
+   const p = state.products.find(x => x.id === action.dataset.id);
+   switch (actionName) {
+
     case 'add-product': openProductForm(); break;
     case 'reset-settings': state.settings = { ...DEFAULT_SETTINGS }; saveSettings(); render(); toast('Pengaturan dikembalikan ke awal.'); break;
     case 'edit': if (p) openProductForm(p); break;
     case 'archive': if (p) archiveProduct(p); break;
     case 'stock-in': if (p) openTransaction(p, 'stock-in'); break;
     case 'stock-out': if (p) openTransaction(p, 'stock-out'); break;
-    case 'transfer': if (p) openTransaction(p, 'transfer'); break;
-    case 'do-search': state.search = $('#mainSearch')?.value || ''; render(); break;
+         case 'transfer': if (p) openTransaction(p, 'transfer'); break;
+     case 'request-transfer': if (p) createTransferRequest(p).catch(error => toast(error.message || 'Permintaan gagal dikirim.', true)); break;
+     case 'do-search': state.search = $('#mainSearch')?.value || ''; render(); break;
+
     case 'export-stock': exportStock(); break;
     case 'export-report': exportReport(); break;
     case 'add-app': openAppForm(); break;
