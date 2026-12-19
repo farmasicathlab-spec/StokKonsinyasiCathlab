@@ -148,8 +148,9 @@ function dashboardPage() {
   const alertHtml = alerts.length ? alerts.map(p => `<div class="alert-row"><i class="alert-dot" style="${statusOf(p) === 'OUT OF STOCK' || statusOf(p) === 'EXPIRED' ? 'background:#d96b64' : ''}"></i><div><b>${esc(p.name)}</b><small>${statusOf(p)} · stok ${fmt(totalOf(p))}</small></div></div>`).join('') : empty('✓', 'Semua stok aman', 'Belum ada barang yang membutuhkan perhatian.');
   return `${heading('RINGKASAN OPERASIONAL', 'Dashboard', 'Selamat datang kembali. Berikut gambaran persediaan Anda.', `<button class="btn btn-secondary" data-action="export-report">↓ Export Report</button>`)}<div class="stats-grid">${cards.map(c => `<article class="stat-card"><div class="stat-top"><span>${c[0]}</span><i class="stat-icon">${c[2]}</i></div><div class="stat-value">${c[1]}</div><span class="stat-note">${c[3]}</span></article>`).join('')}</div><div class="dash-grid"><section class="panel"><div class="panel-heading"><div><h2>Aktivitas barang masuk & keluar</h2><p>Jumlah unit pada periode laporan</p></div><select id="reportPeriod" class="select-compact"><option value="day" ${state.reportPeriod === 'day' ? 'selected' : ''}>Hari ini</option><option value="week" ${state.reportPeriod === 'week' ? 'selected' : ''}>7 hari terakhir</option><option value="month" ${state.reportPeriod === 'month' ? 'selected' : ''}>Bulan ini</option><option value="year" ${state.reportPeriod === 'year' ? 'selected' : ''}>Tahun ini</option><option value="all" ${state.reportPeriod === 'all' ? 'selected' : ''}>Semua waktu</option></select></div><div class="chart-wrap"><div class="chart-y"><span>${fmt(maxDay)}</span><span>${fmt(Math.round(maxDay / 2))}</span><span>0</span></div>${chart}</div><div class="legend"><span><i></i>Barang masuk</span><span><i class="pale"></i>Barang keluar</span><span style="margin-left:auto">${incoming.length} transaksi masuk · ${outgoing.length} transaksi keluar</span></div></section><section class="panel"><div class="panel-heading"><div><h2>Distribusi stok</h2><p>Total unit pada setiap lokasi</p></div></div>${locationsGraph}</section></div><div class="lower-grid"><section class="panel"><div class="panel-heading"><div><h2>Aktivitas terbaru</h2><p>Catatan transaksi inventori terkini</p></div><button class="btn btn-secondary btn-small" data-nav="table">Lihat stok →</button></div><div class="activity-list">${activity}</div></section><section class="panel"><div class="panel-heading"><div><h2>Perlu perhatian</h2><p>Barang dengan stok terbatas atau kedaluwarsa</p></div></div>${alertHtml}</section></div>`;
 }
-function settingsPage() {
+  function settingsPage() {
   const s = state.settings;
+  const isAdmin = currentUserProfile?.role === 'admin';
   const option = (value, label, selected) => `<option value="${value}" ${selected === value ? 'selected' : ''}>${label}</option>`;
   return `${heading('PREFERENSI APLIKASI', 'Pengaturan', 'Sesuaikan tampilan Inventra dengan kebutuhan Anda.')}
     <section class="panel settings-panel"><div class="panel-heading"><div><h2>Tampilan</h2><p>Preferensi ini tersimpan di browser yang sedang digunakan.</p></div><span class="stat-icon">⚙</span></div>
@@ -159,8 +160,8 @@ function settingsPage() {
         <label class="settings-row"><span><b>Kerapatan tampilan</b><small>Pilih jarak yang nyaman atau tampilkan lebih banyak dalam ruang yang sama.</small></span><select class="field-control settings-select" data-setting="density">${option('comfortable', 'Nyaman', s.density)}${option('compact', 'Rapat', s.density)}</select></label>
         <label class="settings-row"><span><b>Animasi</b><small>Kurangi gerakan antarmuka jika Anda menginginkannya.</small></span><select class="field-control settings-select" data-setting="motion">${option('full', 'Aktif', s.motion)}${option('reduced', 'Kurangi animasi', s.motion)}</select></label>
       </div>
-              <div class="settings-row"><span><b>PIN login</b><small>PIN ditentukan di kode aplikasi dan dapat digunakan bersama di beberapa komputer.</small></span></div>
-      <div class="settings-footer"><span>Preferensi tersimpan di browser ini. PIN dalam kode hanya mengunci tampilan dan tidak membatasi akses langsung ke Firestore.</span><button class="btn btn-secondary" data-action="reset-settings">Pulihkan pengaturan awal</button></div>
+      ${isAdmin ? '<div class="settings-row"><span><b>PIN login</b><small>PIN ditentukan di kode aplikasi dan dapat digunakan bersama di beberapa komputer.</small></span></div>' : ''}
+      <div class="settings-footer"><span>${isAdmin ? 'Preferensi tersimpan di browser ini. PIN dalam kode hanya mengunci tampilan dan tidak membatasi akses langsung ke Firestore.' : 'Perubahan tampilan hanya berlaku di browser ini dan tidak mengubah data inventori.'}</span><button class="btn btn-secondary" data-action="reset-settings">Pulihkan tampilan awal</button></div>
     </section>`;
 }
 function launcherPage() {
@@ -375,17 +376,17 @@ function initializeAuthentication() {
 function logoutCurrentUser() {
   if (firebaseAuth) firebaseAuth.signOut().catch(error => { console.error('Gagal logout:', error); toast('Tidak dapat keluar dari akun.', true); });
 }
-function canAccessPage(page) {
+  function canAccessPage(page) {
    const role = currentUserProfile?.role;
-   if (role === 'nurse') return page === 'table';
-   if (role === 'vendor') return ['inventory', 'table', 'history'].includes(page);
+   if (role === 'nurse') return ['table', 'settings'].includes(page);
+   if (role === 'vendor') return ['inventory', 'table', 'history', 'settings'].includes(page);
    return true;
  }
  function applyRoleNavigation() {
    const role = currentUserProfile?.role;
    document.querySelectorAll('.nav-item').forEach(button => {
      const page = button.dataset.page;
-     button.hidden = role === 'nurse' ? page !== 'table' : role === 'vendor' ? !canAccessPage(page) : page === 'transfer-requests';
+     button.hidden = role === 'nurse' ? !canAccessPage(page) : role === 'vendor' ? !canAccessPage(page) : page === 'transfer-requests';
    });
    const search = $('.global-search');
    if (search) search.hidden = role === 'nurse';
@@ -717,7 +718,7 @@ document.addEventListener('click', e => {
   const sort = e.target.closest('[data-sort]'); if (sort) { const key = sort.dataset.sort; if (state.filters.sort === key) state.filters.direction *= -1; else { state.filters.sort = key; state.filters.direction = 1; } render(); return; }
   const action = e.target.closest('[data-action]'); if (!action) return;
      const actionName = action.dataset.action;
-   const permitted = currentUserProfile?.role === 'admin' || (currentUserProfile?.role === 'nurse' && ['request-transfer'].includes(actionName)) || ['export-stock'].includes(actionName);
+       const permitted = currentUserProfile?.role === 'admin' || (currentUserProfile?.role === 'nurse' && ['request-transfer', 'reset-settings'].includes(actionName)) || (currentUserProfile?.role === 'vendor' && actionName === 'reset-settings') || ['export-stock'].includes(actionName);
    if (!permitted) return;
    if (actionName === 'complete-transfer-request') { completeTransferRequest(action.dataset.id).catch(error => toast(error.message || 'Pemindahan gagal diproses.', true)); return; }
    if (actionName === 'reject-transfer-request') { rejectTransferRequest(action.dataset.id).catch(error => toast(error.message || 'Permintaan gagal ditindaklanjuti.', true)); return; }
