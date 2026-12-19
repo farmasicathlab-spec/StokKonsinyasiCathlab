@@ -19,6 +19,7 @@
         <button class="nav-item active" data-page="dashboard"><span class="nav-icon">◫</span><span>Dashboard</span></button>
         <button class="nav-item" data-page="inventory"><span class="nav-icon">▤</span><span>Inventori</span><span class="nav-count" id="navCount">0</span></button>
         <button class="nav-item" data-page="table"><span class="nav-icon">▦</span><span>Tabel Stok</span></button>
+        <button class="nav-item" data-page="transfer-requests"><span class="nav-icon">⇄</span><span>Permintaan Pemindahan</span><span class="nav-count" id="transferRequestCount" hidden>0</span></button>
         <button class="nav-item" data-page="usage-reports"><span class="nav-icon">↘</span><span>Laporan Pemakaian BMHP</span></button>
         <button class="nav-item" data-page="approvals"><span class="nav-icon">✓</span><span>Persetujuan BMHP Pasien</span></button>
         <button class="nav-item" data-page="quotas"><span class="nav-icon">⌖</span><span>Kuota Coiling &amp; EVAR</span></button>
@@ -33,8 +34,10 @@
       <header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="Buka menu">☰</button><div class="breadcrumb"><span>Workspace</span><span class="crumb-sep">/</span><b id="pageCrumb">Dashboard</b></div><div class="top-actions"><label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari barang, kode, vendor..." autocomplete="off"/><kbd>⌘ K</kbd></label><button class="icon-button" id="refreshButton" title="Segarkan tampilan">↻</button><button class="icon-button" id="logoutButton" title="Keluar" aria-label="Keluar">↪</button><span class="top-avatar" id="topAvatar">A</span></div></header>
       <div class="connection-banner"><span class="status-dot"></span><span><b id="connectionTitle">Menghubungkan ke Firebase</b> · <span id="connectionMessage">Memuat data inventori...</span></span><button id="bannerDismiss" aria-label="Tutup pemberitahuan">×</button></div>
       <section class="content" id="content"></section>
-    </main>
-  </div>
+          </main>
+      <div class="transfer-notification-stack" id="transferNotificationStack" aria-live="polite" aria-label="Permintaan pemindahan yang menunggu tindakan"></div>
+    </div>
+
   <div id="authGate" class="auth-gate" hidden></div>
   <div id="modalRoot"></div><div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
