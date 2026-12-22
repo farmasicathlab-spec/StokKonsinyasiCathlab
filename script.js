@@ -6,7 +6,7 @@ function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('inventra-settings') || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }
 }
-const state = { page: 'dashboard', products: [], transactions: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], transferRequests: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
+const state = { page: 'dashboard', products: [], transactions: [], vendorUsageHistory: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], transferRequests: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
 function applySettings() {
   const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const theme = state.settings.theme === 'system' ? (prefersDark ? 'dark' : 'light') : state.settings.theme;
@@ -309,6 +309,9 @@ function listenForReadOnlyWorkspace(profile) {
     }
   }, 'inventori');
   if (role === 'vendor') {
+    watch(firestore.collection('vendorUsageHistory').where('vendorId', '==', vendorId), snapshot => {
+      state.vendorUsageHistory = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+    }, 'riwayat pemakaian vendor');
     watch(firestore.collection('transactions').where('vendorId', '==', vendorId), snapshot => {
       state.transactions = snapshot.docs.map(normalizeLegacyTransaction);
     }, 'transaksi');
@@ -373,7 +376,8 @@ async function handleAuthUser(user) {
        clearTimeout(saveTimer); firebaseReady = false; workspaceInitialized = false;
        stopWorkspaceRealtime();
                      transferRequestsUnsubscribe?.(); transferRequestsUnsubscribe = null;
-       state.products = []; state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = []; state.transferRequests = [];
+               state.products = []; state.transactions = []; state.vendorUsageHistory = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = []; state.transferRequests = [];
+
         state.vendorDirectory = [];
         state.vendors = role === 'admin' ? [...DEFAULT_VENDORS] : role === 'nurse' ? [...DEFAULT_VENDORS] : [name];
        state.page = role === 'admin' ? 'dashboard' : role === 'nurse' ? 'table' : 'inventory';
@@ -521,6 +525,28 @@ async function syncLegacyCollections() {
   }
   if (writes) await batch.commit();
 }
+async function backfillVendorUsageHistory() {
+  const historyRef = firestore.collection('vendorUsageHistory');
+  const existingSnapshot = await historyRef.get();
+  const existingIds = new Set(existingSnapshot.docs.map(doc => doc.id));
+  const missing = state.transactions.filter(t => t.type === 'PATIENT_USAGE' && t.id && !existingIds.has(String(t.id))).map(t => {
+    const product = state.products.find(p => p.id === t.productId || p.code === t.code);
+    const vendorId = t.vendorId || product?.vendorId;
+    if (!vendorId) return null;
+    return {
+      id: String(t.id), vendorId, productId: t.productId || product?.id || '',
+      productName: t.productName || product?.name || 'Barang', code: t.code || product?.code || '',
+      quantity: Number(t.quantity) || 0, unit: t.unit || 'unit',
+      location: t.locationText || t.from || '', date: t.date || '',
+      createdAt: t.createdAt || t.date || '', type: 'PATIENT_USAGE'
+    };
+  }).filter(Boolean);
+  for (let start = 0; start < missing.length; start += 400) {
+    const batch = firestore.batch();
+    missing.slice(start, start + 400).forEach(record => batch.set(historyRef.doc(record.id), record, { merge: true }));
+    await batch.commit();
+  }
+}
 function saveFirebaseState(syncLegacy = true) {
   if (currentUserProfile?.role !== 'admin' || !firebaseReady || !firestoreStateRef) return;
   clearTimeout(saveTimer);
@@ -561,7 +587,8 @@ async function initializeFirebase(profile = currentUserProfile) {
          if (profile?.role === 'nurse') {
        const inventorySnapshot = await firestore.collection('inventory').get();
        state.products = groupInventoryDocuments(inventorySnapshot.docs);
-       state.transactions = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
+               state.transactions = []; state.vendorUsageHistory = []; state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
+
        state.vendors = [...DEFAULT_VENDORS]; state.filters.vendor = ''; state.filters.query = ''; state.filters.page = 1;
        firebaseReady = true;
        listenForReadOnlyWorkspace(profile);
@@ -573,12 +600,15 @@ async function initializeFirebase(profile = currentUserProfile) {
 
       const vendorId = profile.vendorId;
       if (typeof vendorId !== 'string' || !vendorId) throw Error('Profil Vendor tidak memiliki vendorId.');
-      const [inventorySnapshot, transactionsSnapshot] = await Promise.all([
-        firestore.collection('inventory').where('vendorId', '==', vendorId).get(),
-        firestore.collection('transactions').where('vendorId', '==', vendorId).get()
-      ]);
-      state.products = groupInventoryDocuments(inventorySnapshot.docs);
-      state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
+            const [inventorySnapshot, transactionsSnapshot, usageHistorySnapshot] = await Promise.all([
+         firestore.collection('inventory').where('vendorId', '==', vendorId).get(),
+         firestore.collection('transactions').where('vendorId', '==', vendorId).get(),
+         firestore.collection('vendorUsageHistory').where('vendorId', '==', vendorId).get()
+       ]);
+       state.products = groupInventoryDocuments(inventorySnapshot.docs);
+       state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
+       state.vendorUsageHistory = usageHistorySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+
       const ownVendorName = profile.vendorName || state.products.find(p => p.vendor)?.vendor || vendorId;
       state.vendors = [ownVendorName];
       state.apps = []; state.usageReports = []; state.approvals = []; state.treatments = []; state.equipmentPackages = [];
@@ -610,9 +640,11 @@ async function initializeFirebase(profile = currentUserProfile) {
       state.vendors = [...DEFAULT_VENDORS];
     }
     if (!inventorySnapshot.empty) state.products = groupInventoryDocuments(inventorySnapshot.docs);
-         if (!transactionsSnapshot.empty) state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
-     if (!stateDoc.exists) await firestoreStateRef.set({ products: state.products, transactions: state.transactions, apps: state.apps, vendors: state.vendors, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
-     firebaseReady = true;
+                if (!transactionsSnapshot.empty) state.transactions = transactionsSnapshot.docs.map(normalizeLegacyTransaction);
+      await backfillVendorUsageHistory();
+      if (!stateDoc.exists) await firestoreStateRef.set({ products: state.products, transactions: state.transactions, apps: state.apps, vendors: state.vendors, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      firebaseReady = true;
+
      setFirebaseStatus('Firebase terhubung', 'Data dibaca dari koleksi inventory dan transactions.');
      listenForTransferRequests();
      render();
