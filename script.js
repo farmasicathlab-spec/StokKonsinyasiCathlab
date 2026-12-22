@@ -6,7 +6,7 @@ function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('inventra-settings') || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }
 }
-const state = { page: 'dashboard', products: [], transactions: [], vendorUsageHistory: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], transferRequests: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
+const state = { page: 'dashboard', products: [], transactions: [], vendorUsageHistory: [], apps: [], vendors: [...DEFAULT_VENDORS], vendorDirectory: [], doctors: [], usageReports: [], approvals: [], treatments: [], equipmentPackages: [], transferRequests: [], filters: { query: '', location: '', vendor: '', status: '', sort: 'name', direction: 1, page: 1, perPage: 10 }, search: '', appQuery: '', appCategory: '', reportPeriod: 'week', settings: loadSettings() };
 function applySettings() {
   const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const theme = state.settings.theme === 'system' ? (prefersDark ? 'dark' : 'light') : state.settings.theme;
@@ -35,6 +35,7 @@ const FIREBASE_CONFIG = {
 };
 let firestore, firestoreStateRef, firebaseAuth, firebaseReady = false, saveTimer, saveQueue = Promise.resolve();
 let saveErrorShown = false, currentUserProfile = null, authCheckVersion = 0, workspaceInitialized = false, workspaceOwnerUid = null, workspaceOwnerRole = null, transferRequestsUnsubscribe = null;
+const pendingStockAudit = new Map();
 const workspaceRealtimeUnsubscribers = [];
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -229,12 +230,15 @@ async function completeTransferRequest(requestId) {
     product.stock[request.to] = destinationStock + request.quantity;
     const now = new Date().toISOString();
     const txRef = firestore.collection('transactions').doc();
-    const tx = { id: txRef.id, type: 'TRANSFER', productId: product.id, productName: product.name, code: product.code, vendorId: product.vendorId || '', from: request.from, to: request.to, quantity: request.quantity, previous: available, next: available - request.quantity, date: today(), createdAt: now, reason: '', notes: request.notes || `Permintaan perawat ${request.nurseName || ''}`.trim(), locationText: `${request.from} → ${request.to}`, transferRequestId: requestId };
+    const tx = { id: txRef.id, type: 'TRANSFER', productId: product.id, productName: product.name, code: product.code, vendorId: product.vendorId || '', from: request.from, to: request.to, quantity: request.quantity, previous: available, next: available - request.quantity, date: today(), createdAt: now, reason: '', notes: request.notes || `Permintaan perawat ${request.nurseName || ''}`.trim(), locationText: `${request.from} → ${request.to}`, transferRequestId: requestId, actorUid: currentUserProfile.uid, actorName: currentUserProfile.email || 'Administrator', actorEmail: currentUserProfile.email || '', actorRole: currentUserProfile.role };
+    const auditRef = firestore.collection('stockAudit').doc(txRef.id);
+    const audit = stockAuditRecord({ id: txRef.id, action: 'TRANSFER', product, quantity: request.quantity, from: request.from, to: request.to, before: { [request.from]: available, [request.to]: destinationStock }, after: { [request.from]: available - request.quantity, [request.to]: destinationStock + request.quantity }, notes: tx.notes });
     const inventoryData = location => ({ code: product.code, name: product.name, location, type: 'inventory', vendor: product.vendor || '', ...(product.vendorId ? { vendorId: product.vendorId } : {}), date: now });
     transaction.set(sourceRef, { ...inventoryData(request.from), stock: product.stock[request.from] }, { merge: true });
     transaction.set(destinationRef, { ...inventoryData(request.to), stock: product.stock[request.to] }, { merge: true });
     const transactions = [...(Array.isArray(data.transactions) ? data.transactions : []), tx];
     transaction.set(txRef, tx);
+    transaction.set(auditRef, audit);
     transaction.set(requestSnapshotRef, { ...data, products, transactions, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
     transaction.update(requestRef, { status: 'completed', actedAt: now, actedBy: currentUserProfile.uid });
   });
@@ -317,7 +321,17 @@ function listenForReadOnlyWorkspace(profile) {
     }, 'transaksi');
   }
 }
-function transactionLabel(type) { return ({ INITIAL_STOCK: 'Stok awal', STOCK_IN: 'Barang masuk', STOCK_OUT: 'Barang keluar', TRANSFER: 'Pemindahan stok', STOCK_ADJUSTMENT: 'Koreksi stok' })[type] || type; }
+function transactionLabel(type) { return ({ INITIAL_STOCK: 'Stok awal', STOCK_IN: 'Barang masuk', STOCK_OUT: 'Barang keluar', TRANSFER: 'Pemindahan stok', STOCK_ADJUSTMENT: 'Koreksi stok', PATIENT_USAGE: 'Pemakaian Pasien' })[type] || type; }
+function stockAuditRecord({ id, action, product, quantity, from = '', to = '', before = {}, after = {}, notes = '', doctorOperator = '' }) {
+  return {
+    id, action, productId: String(product.id), productName: String(product.name || ''), code: String(product.code || ''),
+    vendorId: String(product.vendorId || ''), quantity: Number(quantity) || 0, from, to,
+    before, after, notes: String(notes || ''), doctorOperator: String(doctorOperator || ''), actorUid: currentUserProfile?.uid || '',
+    actorName: currentUserProfile?.nurseName || currentUserProfile?.email || 'Administrator',
+    actorEmail: currentUserProfile?.email || '', actorRole: currentUserProfile?.role || '',
+    createdAt: new Date().toISOString()
+  };
+}
 function authErrorMessage(error) {
   const code = error?.code || '';
   if (code.includes('invalid-email')) return 'Format email tidak valid.';
@@ -406,10 +420,15 @@ function initializeAuthentication() {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     firestore = firebase.firestore();
     firebaseAuth = firebase.auth();
-    firebaseAuth.onAuthStateChanged(handleAuthUser, error => {
-      console.error('Gagal membaca sesi Firebase Authentication:', error);
-      renderAuthGate('Tidak dapat memeriksa sesi login. Muat ulang halaman dan coba lagi.');
-    });
+    firebaseAuth.setPersistence(firebase.auth.Auth.Persistence.NONE)
+      .then(() => firebaseAuth.onAuthStateChanged(handleAuthUser, error => {
+        console.error('Gagal membaca sesi Firebase Authentication:', error);
+        renderAuthGate('Tidak dapat memeriksa sesi login. Muat ulang halaman dan coba lagi.');
+      }))
+      .catch(error => {
+        console.error('Gagal mengatur sesi login sementara:', error);
+        renderAuthGate('Tidak dapat mengatur sesi login sementara. Muat ulang halaman dan coba lagi.');
+      });
   } catch (error) {
     console.error('Gagal menginisialisasi Firebase Authentication:', error);
     renderAuthGate('Firebase belum siap. Periksa konfigurasi proyek.');
@@ -510,7 +529,8 @@ async function syncLegacyCollections() {
       if (!docId) continue;
       const ref = firestore.collection('inventory').doc(docId);
       batch.set(ref, {
-        code: product.code, name: product.name, location, stock: quantity,
+        code: product.code, name: product.name, location,
+        ...(product.firebaseLocations[location] === docId && quantity > 0 && !product.firebaseLocationDates[location] ? { stock: quantity } : {}),
         type: 'inventory', vendor: product.vendor || '',
         ...(product.vendorId ? { vendorId: product.vendorId } : {}),
         date: product.firebaseLocationDates[location] || product.createdAt || new Date().toISOString()
@@ -523,7 +543,12 @@ async function syncLegacyCollections() {
     batch.set(ref, transaction, { merge: true });
     writes++;
   }
+  for (const [id, record] of pendingStockAudit) {
+    batch.set(firestore.collection('stockAudit').doc(id), record);
+    writes++;
+  }
   if (writes) await batch.commit();
+  pendingStockAudit.clear();
 }
 async function backfillVendorUsageHistory() {
   const historyRef = firestore.collection('vendorUsageHistory');
@@ -560,6 +585,7 @@ function saveFirebaseState(syncLegacy = true) {
       approvals: state.approvals,
       treatments: state.treatments,
       equipmentPackages: state.equipmentPackages,
+      doctors: state.doctors || [],
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
     saveQueue = saveQueue.then(async () => {
@@ -635,6 +661,7 @@ async function initializeFirebase(profile = currentUserProfile) {
       state.approvals = Array.isArray(data.approvals) ? data.approvals : [];
       state.treatments = Array.isArray(data.treatments) ? data.treatments : [];
       state.equipmentPackages = Array.isArray(data.equipmentPackages) ? data.equipmentPackages : [];
+      state.doctors = Array.isArray(data.doctors) ? data.doctors : [];
     } else {
       state.apps = [];
       state.vendors = [...DEFAULT_VENDORS];
@@ -714,38 +741,101 @@ function openProductForm(product = null) {
   }, isEdit ? 'Simpan perubahan' : 'Tambah barang');
   const vendorSelect = $('select[name="vendor"]', $('#modalRoot')); vendorSelect?.addEventListener('change', async () => { if (vendorSelect.value === '__add__') { const name = prompt('Nama vendor baru:'); if (name?.trim()) { const clean = name.trim(); try { const id = await ensureVendorIdentity(clean); vendorSelect.innerHTML = vendorOptions(clean); vendorSelect.value = clean; saveFirebaseState(false); toast(`Identitas vendor dibuat: ${id}`); } catch (error) { vendorSelect.value = ''; toast(error.message || 'Identitas vendor gagal dibuat.', true); } } else vendorSelect.value = ''; } });
 }
+async function commitStockChange(productId, kind, details) {
+  if (currentUserProfile?.role !== 'admin' || !firebaseReady || !firestoreStateRef) throw Error('Perubahan stok hanya dapat disimpan oleh Admin saat Firestore terhubung.');
+  clearTimeout(saveTimer);
+  await saveQueue;
+  const snapshotRef = firestoreStateRef;
+  const txRef = firestore.collection('transactions').doc();
+  const auditRef = firestore.collection('stockAudit').doc(txRef.id);
+  const now = new Date().toISOString();
+  let committed;
+  await firestore.runTransaction(async transaction => {
+    const snapshot = await transaction.get(snapshotRef);
+    if (!snapshot.exists) throw Error('Data inventori tidak ditemukan di Firestore.');
+    const data = snapshot.data();
+    const products = (Array.isArray(data.products) ? data.products : []).map(p => ({ ...p, stock: { ...(p.stock || {}) }, firebaseLocations: { ...(p.firebaseLocations || {}) }, firebaseLocationDates: { ...(p.firebaseLocationDates || {}) } }));
+    const product = products.find(p => p.id === productId);
+    if (!product) throw Error('Barang tidak ditemukan. Segarkan data lalu coba lagi.');
+    const source = details.location;
+    const destination = details.destination || '';
+    const changedLocations = kind === 'transfer' ? [source, destination] : [source];
+    const refs = new Map();
+    for (const location of changedLocations) {
+      let id = product.firebaseLocations[location];
+      const current = Number(product.stock[location]) || 0;
+      if (!id && current > 0) throw Error(`Pemetaan dokumen stok ${location} tidak ditemukan. Hubungi Admin untuk pemeriksaan.`);
+      if (!id && (kind === 'stock-in' || location === destination)) {
+        id = firestore.collection('inventory').doc().id;
+        product.firebaseLocations[location] = id;
+      }
+      if (!id) throw Error(`Dokumen stok lokasi ${location} tidak ditemukan.`);
+      refs.set(location, firestore.collection('inventory').doc(id));
+    }
+    const docSnapshots = new Map();
+    for (const [location, ref] of refs) docSnapshots.set(location, await transaction.get(ref));
+    const before = {}, after = {};
+    for (const location of changedLocations) {
+      const stored = docSnapshots.get(location);
+      const expected = Number(product.stock[location]) || 0;
+      if (expected > 0 && !stored.exists) throw Error(`Dokumen stok ${location} tidak ditemukan.`);
+      const actual = stored.exists ? Number(stored.data().stock) || 0 : 0;
+      if (actual !== expected) throw Error(`Stok ${location} baru saja berubah atau tidak sinkron. Muat ulang data sebelum mencoba lagi.`);
+      before[location] = actual;
+    }
+    const quantity = details.quantity;
+    if (kind === 'stock-out' || kind === 'transfer') {
+      if (before[source] < quantity) throw Error(`Stok ${source} hanya ${fmt(before[source])} unit.`);
+      after[source] = before[source] - quantity;
+    } else after[source] = before[source] + quantity;
+    if (kind === 'transfer') after[destination] = before[destination] + quantity;
+    for (const location of changedLocations) product.stock[location] = after[location];
+    const type = kind === 'transfer' ? 'TRANSFER' : kind === 'stock-out' ? 'STOCK_OUT' : 'STOCK_IN';
+    const tx = {
+      id: txRef.id, type, productId: product.id, productName: product.name, code: product.code,
+      vendorId: product.vendorId || '', from: kind === 'stock-in' ? '' : source,
+      to: kind === 'stock-out' ? '' : kind === 'transfer' ? destination : source,
+      quantity, previous: before[source], next: after[source], date: today(), createdAt: now,
+      reason: details.reason || '', notes: details.notes || '',
+      locationText: kind === 'transfer' ? `${source} → ${destination}` : source,
+      actorUid: currentUserProfile.uid, actorName: currentUserProfile.nurseName || currentUserProfile.email || 'Administrator',
+      actorEmail: currentUserProfile.email || '', actorRole: currentUserProfile.role
+    };
+    const inventoryData = location => ({ code: product.code, name: product.name, location, stock: after[location], type: 'inventory', vendor: product.vendor || '', ...(product.vendorId ? { vendorId: product.vendorId } : {}), date: now });
+    for (const location of changedLocations) transaction.set(refs.get(location), inventoryData(location), { merge: true });
+    const transactions = [...(Array.isArray(data.transactions) ? data.transactions : []), tx];
+    transaction.set(txRef, tx);
+    transaction.set(auditRef, stockAuditRecord({ id: txRef.id, action: type, product, quantity, from: tx.from, to: tx.to, before, after, notes: tx.notes }));
+    transaction.set(snapshotRef, { ...data, products, transactions, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    committed = { products, transactions };
+  });
+  state.products = committed.products;
+  state.transactions = committed.transactions;
+}
 function openTransaction(product, kind) {
   const isTransfer = kind === 'transfer', isOut = kind === 'stock-out';
   const title = isTransfer ? 'Pindahkan stok' : isOut ? 'Kurangi stok' : 'Tambah stok';
   const locationOptions = LOCATIONS.map(l => `<option value="${l}">${l} · tersedia ${fmt(product.stock?.[l])}</option>`).join('');
   const body = `<div class="form-grid"><div class="form-field full"><label>Barang</label><input class="form-input" value="${esc(product.name)} · ${esc(product.code)}" disabled></div>${selectField(isTransfer ? 'Lokasi asal' : isOut ? 'Lokasi asal' : 'Lokasi tujuan', 'location', `<option value="">Pilih lokasi</option>${locationOptions}`, '', true)}${isTransfer ? selectField('Lokasi tujuan', 'destination', `<option value="">Pilih lokasi</option>${locationOptions}`, '', true) : ''}${field(isTransfer ? 'Jumlah pemindahan' : isOut ? 'Jumlah pengurangan' : 'Jumlah penambahan', 'quantity', '', 'number', true, 'min="1" step="1"')}${isOut ? selectField('Alasan pengeluaran', 'reason', `<option value="">Pilih alasan (opsional)</option>${REASONS.map(r => `<option>${r}</option>`).join('')}`) : ''}<div class="form-field full"><label>Keterangan (opsional)</label><textarea class="form-input textarea" name="notes" placeholder="Tambahkan catatan transaksi..."></textarea></div></div>`;
-  openModal(title, `${product.name} · stok total ${fmt(totalOf(product))} unit`, body, data => {
-    const quantity = Number(data.get('quantity')); if (!Number.isInteger(quantity) || quantity <= 0) throw Error('Jumlah harus bilangan bulat lebih dari nol.');
-    const location = data.get('location'); if (!LOCATIONS.includes(location)) throw Error('Pilih lokasi yang valid.');
-    const date = today();
-    if (isTransfer) {
-      const destination = data.get('destination'); if (!LOCATIONS.includes(destination) || destination === location) throw Error('Lokasi asal dan tujuan harus berbeda.');
-      const available = Number(product.stock[location]) || 0; if (quantity > available) throw Error(`Stok ${location} hanya ${fmt(available)} unit.`);
-      product.stock[location] = available - quantity; product.stock[destination] = (Number(product.stock[destination]) || 0) + quantity;
-      addTransaction(product, { type: 'TRANSFER', quantity, from: location, to: destination, locationText: `${location} → ${destination}`, previous: available, next: available - quantity, date, reason: '', notes: data.get('notes') || '' });
-    } else if (isOut) {
-      const available = Number(product.stock[location]) || 0; if (quantity > available) throw Error(`Stok ${location} hanya ${fmt(available)} unit.`);
-      product.stock[location] = available - quantity;
-      addTransaction(product, { type: 'STOCK_OUT', quantity, from: location, locationText: location, previous: available, next: available - quantity, date, reason: data.get('reason') || '', notes: data.get('notes') || '' });
-    } else {
-      const previous = Number(product.stock[location]) || 0; product.stock[location] = previous + quantity;
-      addTransaction(product, { type: 'STOCK_IN', quantity, to: location, locationText: location, previous, next: previous + quantity, date, reason: '', notes: data.get('notes') || '' });
+  openModal(title, `${product.name} · stok total ${fmt(totalOf(product))} unit`, body, async data => {
+    const quantity = Number(data.get('quantity'));
+    if (!Number.isInteger(quantity) || quantity <= 0) throw Error('Jumlah harus bilangan bulat lebih dari nol.');
+    const location = String(data.get('location') || '');
+    if (!LOCATIONS.includes(location)) throw Error('Pilih lokasi yang valid.');
+    const destination = String(data.get('destination') || '');
+    if (isTransfer && (!LOCATIONS.includes(destination) || destination === location)) throw Error('Lokasi asal dan tujuan harus berbeda.');
+    await commitStockChange(product.id, kind, { location, destination, quantity, reason: String(data.get('reason') || ''), notes: String(data.get('notes') || '').trim() });
+    if (totalOf(state.products.find(p => p.id === product.id) || product) === 0) {
+      state.filters.status = ''; state.filters.location = ''; state.filters.page = 1;
     }
-    if (totalOf(product) === 0) {
-      state.filters.status = '';
-      state.filters.location = '';
-      state.filters.page = 1;
-    }
-    $('#modalRoot').innerHTML = ''; render(); saveFirebaseState(); toast(`${title} berhasil dicatat.`);
+    $('#modalRoot').innerHTML = ''; render(); toast(`${title} berhasil dicatat secara atomik.`);
   }, isTransfer ? 'Pindahkan stok' : isOut ? 'Catat pengeluaran' : 'Catat stok masuk');
 }
 function addTransaction(product, entry) {
-  state.transactions.push({ id: uid(), type: entry.type, productId: product.id, productName: product.name, code: product.code, vendorId: product.vendorId || '', from: entry.from || '', to: entry.to || '', quantity: entry.quantity, previous: entry.previous, next: entry.next, date: entry.date, createdAt: new Date().toISOString(), reason: entry.reason || '', notes: entry.notes || '', locationText: entry.locationText || '' });
+  const id = uid(), now = new Date().toISOString();
+  const transaction = { id, type: entry.type, productId: product.id, productName: product.name, code: product.code, vendorId: product.vendorId || '', from: entry.from || '', to: entry.to || '', quantity: entry.quantity, previous: entry.previous, next: entry.next, date: entry.date, createdAt: now, reason: entry.reason || '', notes: entry.notes || '', locationText: entry.locationText || '', actorUid: currentUserProfile?.uid || '', actorName: currentUserProfile?.nurseName || currentUserProfile?.email || 'Administrator', actorEmail: currentUserProfile?.email || '', actorRole: currentUserProfile?.role || '' };
+  state.transactions.push(transaction);
+  pendingStockAudit.set(id, stockAuditRecord({ id, action: entry.type, product, quantity: entry.quantity, from: entry.from || '', to: entry.to || '', before: { [entry.from || entry.to || '']: entry.previous }, after: { [entry.from || entry.to || '']: entry.next }, notes: entry.notes || '' }));
 }
 function archiveProduct(product) {
   if (!confirm(`Arsipkan “${product.name}”? Barang akan disembunyikan dari daftar aktif, tetapi riwayat transaksi sesi ini tetap ada.`)) return;
