@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#05ad98" />
-  <title>IMS — Inventory Management System</title>
+  <title>Management Farmasi Cathlab RSDK</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -13,19 +13,19 @@
 <body>
   <div class="app-shell" id="appShell" hidden>
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#dashboard" aria-label="IMS Dashboard"><span class="brand-mark">i</span><span class="brand-copy"><b>inventra</b><small>INVENTORY SYSTEM</small></span></a>
+      <a class="brand" href="#dashboard" aria-label="IMS Dashboard"><span class="brand-mark">Far</span><span class="brand-copy"><b>Farmasi Cathlab RSDK</b><small>INVENTORY SYSTEM</small></span></a>
       <div class="workspace-label">WORKSPACE</div>
       <nav class="nav-list" aria-label="Navigasi utama">
         <button class="nav-item active" data-page="dashboard"><span class="nav-icon">◫</span><span>Dashboard</span></button>
-        <button class="nav-item" data-page="inventory"><span class="nav-icon">▤</span><span>Inventori</span><span class="nav-count" id="navCount">0</span></button>
+        <button class="nav-item" data-page="inventory"><span class="nav-icon">▤</span><span>Semua Barang</span><span class="nav-count" id="navCount">0</span></button>
         <button class="nav-item" data-page="table"><span class="nav-icon">▦</span><span>Tabel Stok</span></button>
         <button class="nav-item" data-page="transfer-requests"><span class="nav-icon">⇄</span><span>Permintaan Pemindahan</span><span class="nav-count" id="transferRequestCount" hidden>0</span></button>
-        <button class="nav-item" data-page="usage-reports"><span class="nav-icon">↘</span><span>Laporan Pemakaian BMHP</span></button>
+        <button class="nav-item" data-page="usage-reports"><span class="nav-icon">↘</span><span>Laporan Pemakaian Ballon Stent</span></button>
         <button class="nav-item" data-page="approvals"><span class="nav-icon">✓</span><span>Persetujuan BMHP Pasien</span></button>
         <button class="nav-item" data-page="quotas"><span class="nav-icon">⌖</span><span>Kuota Coiling &amp; EVAR</span></button>
         <button class="nav-item" data-page="history"><span class="nav-icon">↺</span><span>Riwayat Transaksi</span></button>
-        <button class="nav-item" data-page="packages"><span class="nav-icon">▧</span><span>Pengaturan Paket Alat</span></button>
-        <button class="nav-item" data-page="launcher"><span class="nav-icon">⠿</span><span>App Launcher</span></button>
+        <button class="nav-item" data-page="packages"><span class="nav-icon">▧</span><span>Pengaturan Paket BMHP</span></button>
+        <button class="nav-item" data-page="launcher"><span class="nav-icon">⠿</span><span>Kumpulan Link FarmCath</span></button>
         <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span><span>Pengaturan</span></button>
       </nav>
       <div class="sidebar-bottom"><div class="help-card"><span class="help-icon">✳</span><b>Butuh bantuan?</b><p>Kelola stok dengan lebih teratur bersama Inventra.</p><button class="help-link" id="aboutButton">Tentang aplikasi <span>→</span></button></div><div class="profile"><span class="avatar" id="profileInitial">A</span><span><b id="profileName">Administrator</b><small id="profileEmail">Workspace</small></span></div></div>
