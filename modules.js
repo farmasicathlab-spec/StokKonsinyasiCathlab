@@ -63,7 +63,15 @@
     const list = [...state.equipmentPackages].sort((a, b) => a.name.localeCompare(b.name, 'id'));
     return `${moduleHeading('KATALOG ALAT', 'Pengaturan Paket Alat', 'Paket berisi daftar alat administratif dan tidak terkait stok inventaris.', '<button class="btn btn-primary" data-module-action="new-package">＋ Buat paket</button>')}<div class="toolbar-card module-toolbar"><span class="result-count">${list.length} paket</span></div><div class="launcher-grid">${list.length ? list.map(p => `<article class="launcher-card package-card"><div class="app-icon">▤</div><div class="launcher-actions"><button class="icon-mini" title="Edit" data-module-action="edit-package" data-id="${escM(p.id)}">✎</button><button class="icon-mini" title="Hapus" data-module-action="delete-package" data-id="${escM(p.id)}">×</button></div><h3>${escM(p.name)}</h3><p>${escM((p.items || []).map(i => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`).join(' · '))}</p><div class="launcher-meta"><span>${escM(p.category)}</span><span>${(p.items || []).length} komponen</span></div></article>`).join('') : empty('▤', 'Belum ada paket alat', 'Buat paket untuk mengisi daftar alat pada pengajuan atau tindakan.', '<button class="btn btn-primary btn-small" data-module-action="new-package">＋ Buat paket</button>')}</div>`;
   }
+  function vendorUsageHistoryPage() {
+    const q = state.historyQuery || '', from = state.historyFrom || '', to = state.historyTo || '';
+    const list = [...(state.vendorUsageHistory || [])]
+      .filter(t => (!from || t.date >= from) && (!to || t.date <= to) && (!q || `${t.productName} ${t.code} ${t.location}`.toLowerCase().includes(q.toLowerCase())))
+      .sort((a, b) => String(b.createdAt || b.date).localeCompare(String(a.createdAt || a.date)));
+    return `${moduleHeading('RIWAYAT PEMAKAIAN BARANG', 'Riwayat Pemakaian', 'Riwayat hanya menampilkan item milik vendor Anda; informasi pasien tidak disertakan.')}<div class="toolbar-card module-toolbar"><input class="field-control search-control" data-history-search value="${escM(q)}" placeholder="Cari nama atau kode barang..."><input class="field-control" type="date" data-history-from value="${escM(from)}" aria-label="Tanggal mulai"><input class="field-control" type="date" data-history-to value="${escM(to)}" aria-label="Tanggal akhir"><span class="result-count">${list.length} transaksi</span></div><div class="table-card"><div class="table-wrap module-table-wrap">${list.length ? `<table class="stock-table module-table"><thead><tr><th>Tanggal</th><th>Produk</th><th>Lokasi</th><th>Jumlah</th></tr></thead><tbody>${list.map(t => `<tr><td>${dateID(t.date)}</td><td class="table-name">${escM(t.productName)}<br><span class="table-code">${escM(t.code)}</span></td><td>${escM(t.location || '—')}</td><td>−${fmt(t.quantity)} ${escM(t.unit || 'unit')}</td></tr>`).join('')}</tbody></table>` : empty('↘', 'Belum ada riwayat pemakaian', 'Pemakaian item vendor Anda akan tampil di sini tanpa data identitas pasien.')}</div></div>`;
+  }
   function historyPage() {
+    if (currentUserProfile?.role === 'vendor') return vendorUsageHistoryPage();
     const q = state.historyQuery || '', type = state.historyType || '', from = state.historyFrom || '', to = state.historyTo || '';
     const list = [...state.transactions].filter(t => (!type || t.type === type) && (!from || t.date >= from) && (!to || t.date <= to) && (!q || `${t.productName} ${t.code} ${t.patientName || ''} ${t.medicalRecord || ''} ${t.operator || ''} ${t.referenceId || ''}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => String(b.createdAt || b.date).localeCompare(String(a.createdAt || a.date)));
     const types = [...new Set(state.transactions.map(t => t.type))];
@@ -133,9 +141,11 @@
         p.stock[item.location] = next;
         const doc = inventoryDocs[index];
         const date = doc.snap.exists ? (doc.snap.data().date || now) : now;
-        transaction.set(doc.ref, { code: p.code, name: p.name, location: item.location, stock: next, type: 'inventory', vendor: p.vendor || '', date }, { merge: true });
-        const tx = { id: txRefs[index].id, type: 'PATIENT_USAGE', productId: p.id, productName: p.name, code: p.code, quantity: item.quantity, from: item.location, to: '', locationText: item.location, date: report.date, createdAt: now, reason: 'Pemakaian Pasien', notes: report.notes || '', patientName: report.patientName, medicalRecord: report.medicalRecord, registerNumber: report.registerNumber, operator: report.operator, referenceId: report.id, reportId: report.id };
-        nextTransactions.push(tx); transaction.set(txRefs[index], tx);
+                 transaction.set(doc.ref, { code: p.code, name: p.name, location: item.location, stock: next, type: 'inventory', vendor: p.vendor || '', ...(p.vendorId ? { vendorId: p.vendorId } : {}), date }, { merge: true });
+         const tx = { id: txRefs[index].id, type: 'PATIENT_USAGE', productId: p.id, productName: p.name, code: p.code, quantity: item.quantity, unit: item.unit || 'unit', from: item.location, to: '', locationText: item.location, date: report.date, createdAt: now, reason: 'Pemakaian Pasien', notes: report.notes || '', patientName: report.patientName, medicalRecord: report.medicalRecord, registerNumber: report.registerNumber, operator: report.operator, referenceId: report.id, reportId: report.id };
+         nextTransactions.push(tx); transaction.set(txRefs[index], tx);
+         if (p.vendorId) transaction.set(firestore.collection('vendorUsageHistory').doc(tx.id), { id: tx.id, type: 'PATIENT_USAGE', vendorId: p.vendorId, productId: p.id, productName: p.name, code: p.code, quantity: item.quantity, unit: item.unit || 'unit', location: item.location, date: report.date, createdAt: now });
+
       });
       reports.push(report);
       transaction.set(snapshotRef, { ...data, products, transactions: nextTransactions, usageReports: reports, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
