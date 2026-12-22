@@ -25,9 +25,15 @@
      return `<div class="module-field"><span>Dokter/operator tindakan</span><select class="form-input" name="${escM(name)}">${options}</select><button class="btn btn-secondary btn-small" type="button" data-module-action="add-doctor">＋ Tambah nama dokter</button></div>`;
    };
    const entryOperatorSelect = (name, value = '') => selectM('Petugas entry', name, `<option value="">Pilih petugas entry</option>${ENTRY_OPERATORS.map(person => `<option value="${person}" ${value === person ? 'selected' : ''}>${person}</option>`).join('')}`, true);
-  const dateNow = () => today();
-  const packageList = category => state.equipmentPackages.filter(p => !category || p.category === category);
-  const equipmentRows = (rows = [{ name: '', quantity: 1, note: '' }], type = 'equipment') => `<div class="module-item-list" data-item-list="${type}">${rows.map((item, i) => `<div class="module-item-row"><input class="form-input" data-item-name placeholder="Nama alat" value="${escM(item.name || '')}" required><input class="form-input qty-input" data-item-quantity type="number" min="1" step="1" value="${Number(item.quantity) || 1}" aria-label="Jumlah"><input class="form-input note-input" data-item-note placeholder="Jumlah/keterangan" value="${escM(item.note || '')}"><button class="icon-mini" type="button" data-remove-item aria-label="Hapus baris">×</button></div>`).join('')}</div><button class="btn btn-secondary btn-small module-add-row" type="button" data-add-item="${type}">＋ Tambah alat</button>`;
+     const dateNow = () => today();
+   const packageList = category => state.equipmentPackages.filter(p => !category || p.category === category);
+   const packageOptions = (categories, selected = '') => {
+     const allowed = Array.isArray(categories) ? categories : [categories];
+     return `<option value="">Tanpa paket</option>${state.equipmentPackages.filter(p => allowed.includes(p.category)).map(p => `<option value="${escM(p.id)}" ${selected === p.id ? 'selected' : ''}>${escM(p.name)} · ${escM(p.category)}</option>`).join('')}`;
+   };
+   const packageSelect = (label, listType, categories, selected = '', nameField = '', idField = '') => `<label class="module-field"><span>${label}</span><select class="form-input" data-package-fill="${escM(listType)}" ${nameField ? `data-package-name-field="${escM(nameField)}"` : ''} ${idField ? `data-package-id-field="${escM(idField)}"` : ''}>${packageOptions(categories, selected)}</select></label>`;
+   const equipmentRows = (rows = [{ name: '', quantity: 1, note: '' }], type = 'equipment') => `<div class="module-item-list" data-item-list="${type}">${rows.map((item, i) => `<div class="module-item-row"><input class="form-input" data-item-name placeholder="Nama alat" value="${escM(item.name || '')}" required><input class="form-input qty-input" data-item-quantity type="number" min="1" step="1" value="${Number(item.quantity) || 1}" aria-label="Jumlah"><input class="form-input note-input" data-item-note placeholder="Jumlah/keterangan" value="${escM(item.note || '')}"><button class="icon-mini" type="button" data-remove-item aria-label="Hapus baris">×</button></div>`).join('')}</div><button class="btn btn-secondary btn-small module-add-row" type="button" data-add-item="${type}">＋ Tambah alat</button>`;
+
   const parseEquipment = (root, listType = '') => [...root.querySelectorAll(listType ? `[data-item-list="${listType}"] [data-item-name]` : '[data-item-name]')].map(row => {
     const parent = row.closest('.module-item-row');
     return { name: row.value.trim(), quantity: Number(parent.querySelector('[data-item-quantity]')?.value) || 1, note: parent.querySelector('[data-item-note]')?.value.trim() || '' };
@@ -130,14 +136,40 @@
     form.addEventListener('submit', async e => { e.preventDefault(); const button = form.querySelector('[type="submit"]'); if (button.disabled) return; button.disabled = true; button.textContent = 'Menyimpan…'; try { await onSubmit(form); } catch (error) { toast(error.message || 'Tidak dapat menyimpan data.', true); button.disabled = false; button.textContent = buttonText; } });
     $('[data-close-module]', root).addEventListener('click', () => { root.innerHTML = ''; });
     root.addEventListener('click', e => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; }, { once: true });
-    root.addEventListener('click', moduleRowActions);
+         root.addEventListener('click', moduleRowActions);
+     root.addEventListener('change', moduleRowActions);
+
   }
   function moduleRowActions(e) {
     const add = e.target.closest('[data-add-item]');
     if (add) { const list = $(`[data-item-list="${add.dataset.addItem}"]`, $('#modalRoot')); const row = document.createElement('div'); row.className = 'module-item-row'; row.innerHTML = '<input class="form-input" data-item-name placeholder="Nama alat" required><input class="form-input qty-input" data-item-quantity type="number" min="1" step="1" value="1" aria-label="Jumlah"><input class="form-input note-input" data-item-note placeholder="Jumlah/keterangan"><button class="icon-mini" type="button" data-remove-item aria-label="Hapus baris">×</button>'; list.append(row); row.querySelector('[data-item-name]').focus(); }
     if (e.target.closest('[data-remove-item]')) { const list = e.target.closest('.module-item-list'); if (list.querySelectorAll('.module-item-row').length > 1) e.target.closest('.module-item-row').remove(); else toast('Minimal satu baris alat harus tersedia.', true); }
-    const packageSelect = e.target.closest('[data-package-fill]');
-    if (packageSelect && packageSelect.value) { const pack = state.equipmentPackages.find(p => p.id === packageSelect.value); if (pack) { const list = $('#moduleForm [data-item-list]'); if (list) { list.innerHTML = ''; (pack.items || []).forEach(item => { const row = document.createElement('div'); row.className = 'module-item-row'; row.innerHTML = `<input class="form-input" data-item-name placeholder="Nama alat" value="${escM(item.name)}" required><input class="form-input qty-input" data-item-quantity type="number" min="1" step="1" value="${Number(item.quantity) || 1}" aria-label="Jumlah"><input class="form-input note-input" data-item-note placeholder="Jumlah/keterangan" value="${escM(item.note || '')}"><button class="icon-mini" type="button" data-remove-item aria-label="Hapus baris">×</button>`; list.append(row); }); } const nameInput = $('#moduleForm [name="packageName"]'); if (nameInput) nameInput.value = pack.name; } }
+         if (e.target.matches('[name="type"]') && $('#moduleForm [data-package-fill="treatment"]')) {
+       const selector = $('#moduleForm [data-package-fill="treatment"]');
+       const selectedId = selector.value;
+       const categories = e.target.value ? [e.target.value, 'Umum'] : ['Coiling', 'EVAR', 'Umum'];
+       selector.innerHTML = packageOptions(categories, selectedId);
+       if (selector.value !== selectedId) selector.value = '';
+     }
+     const packageSelector = e.target.closest('[data-package-fill]');
+     if (packageSelector) {
+       const list = $(`#moduleForm [data-item-list="${packageSelector.dataset.packageFill}"]`);
+       const pack = state.equipmentPackages.find(p => p.id === packageSelector.value);
+       if (list && pack) {
+         list.innerHTML = '';
+         (pack.items || []).forEach(item => {
+           const row = document.createElement('div'); row.className = 'module-item-row';
+           row.innerHTML = `<input class="form-input" data-item-name placeholder="Nama alat" value="${escM(item.name)}" required><input class="form-input qty-input" data-item-quantity type="number" min="1" step="1" value="${Number(item.quantity) || 1}" aria-label="Jumlah"><input class="form-input note-input" data-item-note placeholder="Jumlah/keterangan" value="${escM(item.note || '')}"><button class="icon-mini" type="button" data-remove-item aria-label="Hapus baris">×</button>`;
+           list.append(row);
+         });
+       }
+       const form = $('#moduleForm');
+       const nameField = packageSelector.dataset.packageNameField;
+       const idField = packageSelector.dataset.packageIdField;
+       if (nameField && form.elements[nameField]) form.elements[nameField].value = pack?.name || '';
+       if (idField && form.elements[idField]) form.elements[idField].value = pack?.id || '';
+     }
+
   }
   function patientFields(record = {}, dateName = 'date', dateLabel = 'Tanggal') { return `<div class="form-grid">${inputM(dateLabel, dateName, record[dateName] || dateNow(), 'date', true)}${inputM('Nama pasien', 'patientName', record.patientName || '', 'text', true)}${inputM('Nomor RM', 'medicalRecord', record.medicalRecord || '', 'text', true)}${inputM('Nomor register', 'registerNumber', record.registerNumber || '', 'text', true)}${doctorOperatorSelect('operator', record.operator || record.doctorOperator || '')}<label class="module-field full"><span>Keterangan tambahan (opsional)</span><textarea class="form-input textarea" name="notes">${escM(record.notes || '')}</textarea></label></div>`; }
   async function saveSnapshotTransaction(report, items) {
@@ -236,11 +268,12 @@
     $('#moduleForm').addEventListener('submit', e => { e.preventDefault(); $('#modalRoot').innerHTML = ''; });
   }
   function newApproval() {
-    const packs = packageList('Umum');
-    const html = `${patientFields({}, 'requestDate', 'Tanggal pengajuan')}<h3 class="module-subtitle">Alat yang diajukan</h3>${packs.length ? selectM('Isi dari paket umum (opsional)', 'packageFill', `<option value="">Pilih paket</option>${packs.map(p => `<option value="${escM(p.id)}">${escM(p.name)}</option>`).join('')}`) : ''}${equipmentRows([{ name: '', quantity: 1, note: '' }], 'requested')}<label class="module-field"><span>Keterangan tambahan</span><textarea class="form-input textarea" name="notes"></textarea></label>`;
+         const html = `${patientFields({}, 'requestDate', 'Tanggal pengajuan')}<h3 class="module-subtitle">Alat yang diajukan</h3>${packageSelect('Isi alat dari paket (opsional)', 'requested', ['Coiling', 'EVAR', 'Umum'], '', 'requestedPackageName', 'requestedPackageId')}<input type="hidden" name="requestedPackageName"><input type="hidden" name="requestedPackageId">${equipmentRows([{ name: '', quantity: 1, note: '' }], 'requested')}<label class="module-field"><span>Keterangan tambahan</span><textarea class="form-input textarea" name="notes"></textarea></label>`;
+
     openModuleModal('Buat pengajuan BMHP', 'Pengajuan bersifat administratif dan tidak mengubah stok.', html, async form => {
       const items = parseEquipment(form); if (!items.length) throw Error('Tambahkan minimal satu alat yang diajukan.');
-      const rec = { id: uid(), requestDate: form.elements.requestDate.value, patientName: form.elements.patientName.value.trim(), medicalRecord: form.elements.medicalRecord.value.trim(), registerNumber: form.elements.registerNumber.value.trim(), operator: form.elements.operator.value.trim(), requestedItems: items, status: 'Menunggu Persetujuan', statusHistory: [{ status: 'Menunggu Persetujuan', at: new Date().toISOString() }], notes: form.elements.notes.value.trim(), createdAt: new Date().toISOString(), procedureDate: '', procedureOperator: '', realizedItems: [], realizationNotes: '' };
+             const rec = { id: uid(), requestDate: form.elements.requestDate.value, patientName: form.elements.patientName.value.trim(), medicalRecord: form.elements.medicalRecord.value.trim(), registerNumber: form.elements.registerNumber.value.trim(), operator: form.elements.operator.value.trim(), requestedItems: items, requestedPackageId: form.elements.requestedPackageId.value, requestedPackageName: form.elements.requestedPackageName.value, status: 'Menunggu Persetujuan', statusHistory: [{ status: 'Menunggu Persetujuan', at: new Date().toISOString() }], notes: form.elements.notes.value.trim(), createdAt: new Date().toISOString(), procedureDate: '', procedureOperator: '', realizedItems: [], realizationNotes: '' };
+
       if (!rec.patientName || !rec.medicalRecord || !rec.registerNumber || !rec.operator) throw Error('Lengkapi informasi pasien dan operator.');
       state.approvals.push(rec); saveModuleState(); $('#modalRoot').innerHTML = ''; render(); toast('Pengajuan BMHP tersimpan.');
     }, 'Simpan pengajuan');
@@ -255,7 +288,10 @@
   function editApproval(r) {
     const statuses = ['Menunggu Persetujuan', 'Disetujui', 'Ditolak', 'Tindakan Selesai'];
     const statusOptions = statuses.map(s => `<option ${r.status === s ? 'selected' : ''}>${s}</option>`).join('');
-    const html = `${patientFields(r, 'requestDate', 'Tanggal pengajuan')}${selectM('Status pengajuan', 'status', statusOptions, true)}<h3 class="module-subtitle">Alat yang diajukan</h3>${equipmentRows(r.requestedItems?.length ? r.requestedItems : [{ name: '', quantity: 1, note: '' }], 'requested')}<label class="module-field"><span>Keterangan pengajuan</span><textarea class="form-input textarea" name="notes">${escM(r.notes || '')}</textarea></label><h3 class="module-subtitle">Realisasi tindakan (opsional)</h3><div class="form-grid">${inputM('Tanggal tindakan', 'procedureDate', r.procedureDate || '', 'date')}${doctorOperatorSelect('procedureOperator', r.procedureOperator || '')}</div>${equipmentRows(r.realizedItems?.length ? r.realizedItems : [{ name: '', quantity: 1, note: '' }], 'realized')}<label class="module-field"><span>Keterangan realisasi</span><textarea class="form-input textarea" name="realizationNotes">${escM(r.realizationNotes || '')}</textarea></label>`;
+         const requestedPack = r.requestedPackageId || state.equipmentPackages.find(p => p.name === r.requestedPackageName)?.id || '';
+     const realizedPack = r.realizedPackageId || state.equipmentPackages.find(p => p.name === r.realizedPackageName)?.id || '';
+     const html = `${patientFields(r, 'requestDate', 'Tanggal pengajuan')}${selectM('Status pengajuan', 'status', statusOptions, true)}<h3 class="module-subtitle">Alat yang diajukan</h3>${packageSelect('Isi alat dari paket (opsional)', 'requested', ['Coiling', 'EVAR', 'Umum'], requestedPack, 'requestedPackageName', 'requestedPackageId')}<input type="hidden" name="requestedPackageName" value="${escM(r.requestedPackageName || '')}"><input type="hidden" name="requestedPackageId" value="${escM(r.requestedPackageId || '')}">${equipmentRows(r.requestedItems?.length ? r.requestedItems : [{ name: '', quantity: 1, note: '' }], 'requested')}<label class="module-field"><span>Keterangan pengajuan</span><textarea class="form-input textarea" name="notes">${escM(r.notes || '')}</textarea></label><h3 class="module-subtitle">Realisasi tindakan (opsional)</h3><div class="form-grid">${inputM('Tanggal tindakan', 'procedureDate', r.procedureDate || '', 'date')}${doctorOperatorSelect('procedureOperator', r.procedureOperator || '')}</div>${packageSelect('Isi realisasi dari paket (opsional)', 'realized', ['Coiling', 'EVAR', 'Umum'], realizedPack, 'realizedPackageName', 'realizedPackageId')}<input type="hidden" name="realizedPackageName" value="${escM(r.realizedPackageName || '')}"><input type="hidden" name="realizedPackageId" value="${escM(r.realizedPackageId || '')}">${equipmentRows(r.realizedItems?.length ? r.realizedItems : [{ name: '', quantity: 1, note: '' }], 'realized')}<label class="module-field"><span>Keterangan realisasi</span><textarea class="form-input textarea" name="realizationNotes">${escM(r.realizationNotes || '')}</textarea></label>`;
+
     openModuleModal('Edit pengajuan BMHP', 'Perbarui identitas pasien, alat, status, dan data realisasi.', html, async form => {
       const requestedItems = parseEquipment(form, 'requested');
       const realizedItems = parseEquipment(form, 'realized');
@@ -263,8 +299,9 @@
       if (!requestedItems.length) throw Error('Masukkan minimal satu alat yang diajukan.');
       if (!form.elements.patientName.value.trim() || !form.elements.medicalRecord.value.trim() || !form.elements.registerNumber.value.trim() || !form.elements.operator.value.trim()) throw Error('Lengkapi informasi pasien dan operator.');
       if (nextStatus === 'Tindakan Selesai' && (!form.elements.procedureDate.value || !realizedItems.length)) throw Error('Status Tindakan Selesai memerlukan tanggal dan alat realisasi.');
-      r.requestDate = form.elements.requestDate.value; r.patientName = form.elements.patientName.value.trim(); r.medicalRecord = form.elements.medicalRecord.value.trim(); r.registerNumber = form.elements.registerNumber.value.trim(); r.operator = form.elements.operator.value.trim(); r.requestedItems = requestedItems; r.notes = form.elements.notes.value.trim();
-      r.procedureDate = form.elements.procedureDate.value; r.procedureOperator = form.elements.procedureOperator.value.trim(); r.realizedItems = realizedItems; r.realizationNotes = form.elements.realizationNotes.value.trim();
+             r.requestDate = form.elements.requestDate.value; r.patientName = form.elements.patientName.value.trim(); r.medicalRecord = form.elements.medicalRecord.value.trim(); r.registerNumber = form.elements.registerNumber.value.trim(); r.operator = form.elements.operator.value.trim(); r.requestedItems = requestedItems; r.requestedPackageName = form.elements.requestedPackageName.value; r.requestedPackageId = form.elements.requestedPackageId.value; r.notes = form.elements.notes.value.trim();
+       r.procedureDate = form.elements.procedureDate.value; r.procedureOperator = form.elements.procedureOperator.value.trim(); r.realizedItems = realizedItems; r.realizedPackageName = form.elements.realizedPackageName.value; r.realizedPackageId = form.elements.realizedPackageId.value; r.realizationNotes = form.elements.realizationNotes.value.trim();
+
       if (r.status !== nextStatus) { r.status = nextStatus; r.statusHistory ||= []; r.statusHistory.push({ status: nextStatus, at: new Date().toISOString() }); }
       r.updatedAt = new Date().toISOString(); saveModuleState(); $('#modalRoot').innerHTML = ''; render(); toast('Riwayat persetujuan diperbarui.');
     }, 'Simpan perubahan');
@@ -279,24 +316,30 @@
     });
   }
   function realizeApproval(r) {
-    const html = `<div class="form-grid">${inputM('Tanggal tindakan', 'procedureDate', r.procedureDate || dateNow(), 'date', true)}${doctorOperatorSelect('procedureOperator', r.procedureOperator || '')}</div><h3 class="module-subtitle">Alat yang benar-benar digunakan</h3>${equipmentRows(r.realizedItems?.length ? r.realizedItems : [{ name: '', quantity: 1, note: '' }], 'realized')}<label class="module-field"><span>Keterangan realisasi</span><textarea class="form-input textarea" name="realizationNotes">${escM(r.realizationNotes || '')}</textarea></label>`;
+         const realizedPack = r.realizedPackageId || state.equipmentPackages.find(p => p.name === r.realizedPackageName)?.id || '';
+     const html = `<div class="form-grid">${inputM('Tanggal tindakan', 'procedureDate', r.procedureDate || dateNow(), 'date', true)}${doctorOperatorSelect('procedureOperator', r.procedureOperator || '')}</div><h3 class="module-subtitle">Alat yang benar-benar digunakan</h3>${packageSelect('Isi realisasi dari paket (opsional)', 'realized', ['Coiling', 'EVAR', 'Umum'], realizedPack, 'realizedPackageName', 'realizedPackageId')}<input type="hidden" name="realizedPackageName" value="${escM(r.realizedPackageName || '')}"><input type="hidden" name="realizedPackageId" value="${escM(r.realizedPackageId || '')}">${equipmentRows(r.realizedItems?.length ? r.realizedItems : [{ name: '', quantity: 1, note: '' }], 'realized')}<label class="module-field"><span>Keterangan realisasi</span><textarea class="form-input textarea" name="realizationNotes">${escM(r.realizationNotes || '')}</textarea></label>`;
+
     openModuleModal('Realisasi tindakan', r.patientName, html, async form => {
       const items = parseEquipment(form); if (!items.length) throw Error('Masukkan alat yang benar-benar digunakan.');
       const date = form.elements.procedureDate.value; if (!date) throw Error('Tanggal tindakan wajib diisi.');
-      r.procedureDate = date; r.procedureOperator = form.elements.procedureOperator.value.trim(); r.realizedItems = items; r.realizationNotes = form.elements.realizationNotes.value.trim(); r.status = 'Tindakan Selesai'; r.statusHistory.push({ status: 'Tindakan Selesai', at: new Date().toISOString() });
+             r.procedureDate = date; r.procedureOperator = form.elements.procedureOperator.value.trim(); r.realizedItems = items; r.realizedPackageName = form.elements.realizedPackageName.value; r.realizedPackageId = form.elements.realizedPackageId.value; r.realizationNotes = form.elements.realizationNotes.value.trim(); r.status = 'Tindakan Selesai'; r.statusHistory.push({ status: 'Tindakan Selesai', at: new Date().toISOString() });
+
       saveModuleState(); $('#modalRoot').innerHTML = ''; render(); toast('Realisasi dan status tindakan tersimpan.');
     }, 'Simpan realisasi');
   }
   function newTreatment(record = null) {
-    const packs = packageList('Coiling').concat(packageList('EVAR'));
-    const typeOptions = ['Coiling', 'EVAR'].map(t => `<option ${record?.type === t ? 'selected' : ''}>${t}</option>`).join('');
-    const html = `<div class="form-grid">${selectM('Jenis tindakan', 'type', `<option value="">Pilih jenis</option>${typeOptions}`, true)}${inputM('Tanggal tindakan', 'date', record?.date || dateNow(), 'date', true)}${inputM('Nama pasien', 'patientName', record?.patientName || '', 'text', true)}${inputM('Nomor RM', 'medicalRecord', record?.medicalRecord || '', 'text', true)}${inputM('Nomor register', 'registerNumber', record?.registerNumber || '', 'text', true)}${doctorOperatorSelect('operator', record?.operator || '')}${packs.length ? selectM('Paket alat (opsional)', 'packageFill', `<option value="">Tanpa paket</option>${packs.map(p => `<option value="${escM(p.id)}" ${record?.packageName === p.name ? 'selected' : ''}>${escM(p.name)} · ${escM(p.category)}</option>`).join('')}`) : ''}<input type="hidden" name="packageName"></div><h3 class="module-subtitle">Alat yang digunakan</h3>${equipmentRows(record?.items?.length ? record.items : [{ name: '', quantity: 1, note: '' }], 'treatment')}<label class="module-field"><span>Keterangan tambahan</span><textarea class="form-input textarea" name="notes">${escM(record?.notes || '')}</textarea></label>`;
+         const selectedPack = record?.packageId || state.equipmentPackages.find(p => p.name === record?.packageName)?.id || '';
+     const treatmentCategories = record?.type ? [record.type, 'Umum'] : ['Coiling', 'EVAR', 'Umum'];
+     const typeOptions = ['Coiling', 'EVAR'].map(t => `<option ${record?.type === t ? 'selected' : ''}>${t}</option>`).join('');
+     const html = `<div class="form-grid">${selectM('Jenis tindakan', 'type', `<option value="">Pilih jenis</option>${typeOptions}`, true)}${inputM('Tanggal tindakan', 'date', record?.date || dateNow(), 'date', true)}${inputM('Nama pasien', 'patientName', record?.patientName || '', 'text', true)}${inputM('Nomor RM', 'medicalRecord', record?.medicalRecord || '', 'text', true)}${inputM('Nomor register', 'registerNumber', record?.registerNumber || '', 'text', true)}${doctorOperatorSelect('operator', record?.operator || '')}${packageSelect('Paket alat (opsional)', 'treatment', treatmentCategories, selectedPack, 'packageName', 'packageId')}<input type="hidden" name="packageName" value="${escM(record?.packageName || '')}"><input type="hidden" name="packageId" value="${escM(record?.packageId || '')}"></div><h3 class="module-subtitle">Alat yang digunakan</h3>${equipmentRows(record?.items?.length ? record.items : [{ name: '', quantity: 1, note: '' }], 'treatment')}<label class="module-field"><span>Keterangan tambahan</span><textarea class="form-input textarea" name="notes">${escM(record?.notes || '')}</textarea></label>`;
+
     openModuleModal(record ? 'Edit tindakan Coiling / EVAR' : 'Catat tindakan Coiling / EVAR', 'Simpan hanya setelah tindakan benar-benar dilakukan. Kuota maksimum 12 per jenis dan tahun.', html, async form => {
       const type = form.elements.type.value, date = form.elements.date.value; if (!['Coiling', 'EVAR'].includes(type)) throw Error('Pilih Coiling atau EVAR.');
       const items = parseEquipment(form, 'treatment'); if (!items.length) throw Error('Masukkan minimal satu alat yang digunakan.');
       const year = Number(date.slice(0, 4)); const count = state.treatments.filter(t => t.id !== record?.id && t.type === type && Number(String(t.date).slice(0, 4)) === year).length;
       if (count >= 12) throw Error(`Kuota ${type} tahun ${year} sudah mencapai 12 tindakan.`);
-      const rec = { ...record, id: record?.id || uid(), type, date, patientName: form.elements.patientName.value.trim(), medicalRecord: form.elements.medicalRecord.value.trim(), registerNumber: form.elements.registerNumber.value.trim(), operator: form.elements.operator.value.trim(), packageName: form.elements.packageName.value.trim(), items, notes: form.elements.notes.value.trim(), createdAt: record?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+             const rec = { ...record, id: record?.id || uid(), type, date, patientName: form.elements.patientName.value.trim(), medicalRecord: form.elements.medicalRecord.value.trim(), registerNumber: form.elements.registerNumber.value.trim(), operator: form.elements.operator.value.trim(), packageName: form.elements.packageName.value.trim(), packageId: form.elements.packageId.value, items, notes: form.elements.notes.value.trim(), createdAt: record?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+
       if (!rec.patientName || !rec.medicalRecord || !rec.registerNumber || !rec.operator) throw Error('Lengkapi seluruh informasi pasien dan operator.');
       if (record) state.treatments[state.treatments.findIndex(t => t.id === record.id)] = rec; else state.treatments.push(rec);
       saveModuleState(); $('#modalRoot').innerHTML = ''; render(); toast(record ? 'Riwayat tindakan diperbarui; kuota dihitung ulang.' : `${type} tersimpan pada kuota ${year}.`);
